@@ -1,0 +1,529 @@
+//! App state + actions — the GPUI-agnostic core of the desktop UI.
+//!
+//! This is the one place that owns a [`warren_core::Engine`] and the only place
+//! that mutates anything. The GPUI views ([`crate::app`]) hold an [`AppState`]
+//! plus the `TextInput` entities that own the typed text; on a click the view
+//! reads that text and calls an action method here. Keeping all engine wiring in
+//! one GPUI-free module means the thin-client contract holds by construction and
+//! this logic reviews on its own.
+//!
+//! Every action funnels through [`AppState::act`]: run the engine call, record a
+//! one-line outcome in [`AppState::status`] for the status bar, then reload the
+//! selected workspace so the next render reflects reality.
+
+use warren_core::Engine;
+use warren_types::{
+    ApprovalRequest, Schedule, ScheduleSpec, SensorBinding, SensorKind, Task, TaskState, Workspace,
+};
+
+/// Which main pane is showing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pane {
+    Approvals,
+    Tasks,
+    Schedules,
+    Sensors,
+    Health,
+}
+
+impl Pane {
+    pub const ALL: [Pane; 5] = [
+        Pane::Approvals,
+        Pane::Tasks,
+        Pane::Schedules,
+        Pane::Sensors,
+        Pane::Health,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Pane::Approvals => "Approvals",
+            Pane::Tasks => "Tasks",
+            Pane::Schedules => "Schedules",
+            Pane::Sensors => "Sensors",
+            Pane::Health => "Sync & Health",
+        }
+    }
+}
+
+/// Cadence mode for the add-schedule form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cadence {
+    EveryMinutes,
+    DailyAt,
+}
+
+/// Docker compose operations exposed on the health panel.
+#[derive(Debug, Clone, Copy)]
+pub enum DockerOp {
+    Up,
+    Down,
+    Restart,
+    Status,
+}
+
+/// All UI state. Owns the engine; mutated only through the action methods. Text
+/// for forms lives in the view's `TextInput` entities and arrives as arguments.
+pub struct AppState {
+    engine: Engine,
+
+    pub workspaces: Vec<Workspace>,
+    pub selected: Option<String>,
+    pub pane: Pane,
+
+    // Snapshot of the selected workspace (reloaded on every action).
+    pub approvals: Vec<ApprovalRequest>,
+    pub show_all_approvals: bool,
+    pub tasks: Vec<Task>,
+    pub schedules: Vec<Schedule>,
+    pub sensors: Vec<SensorBinding>,
+
+    // Lightweight form/visibility toggles (the typed text lives in the view).
+    pub workspace_form_open: bool,
+    pub task_form_open: bool,
+    pub task_checkpoint: bool,
+    pub schedule_form_open: bool,
+    pub schedule_cadence: Cadence,
+    pub sensor_form_open: bool,
+    pub sensor_kind: SensorKind,
+    /// Approval whose draft is currently open in the shared editor, if any.
+    pub editing_draft_id: Option<String>,
+
+    /// Last action outcome, shown in the status bar.
+    pub status: String,
+    /// Whether `status` is an error (renders in the danger color).
+    pub status_is_error: bool,
+}
+
+impl AppState {
+    pub fn new() -> anyhow::Result<Self> {
+        let engine = Engine::open_default()?;
+        let workspaces = engine.list_workspaces().to_vec();
+        let selected = workspaces.first().map(|w| w.id.clone());
+        let mut s = AppState {
+            engine,
+            workspaces,
+            selected,
+            pane: Pane::Approvals,
+            approvals: Vec::new(),
+            show_all_approvals: false,
+            tasks: Vec::new(),
+            schedules: Vec::new(),
+            sensors: Vec::new(),
+            workspace_form_open: false,
+            task_form_open: false,
+            task_checkpoint: false,
+            schedule_form_open: false,
+            schedule_cadence: Cadence::EveryMinutes,
+            sensor_form_open: false,
+            sensor_kind: SensorKind::Discord,
+            editing_draft_id: None,
+            status: "Ready.".into(),
+            status_is_error: false,
+        };
+        s.reload();
+        Ok(s)
+    }
+
+    /// The currently-selected workspace, if any.
+    pub fn current(&self) -> Option<&Workspace> {
+        let id = self.selected.as_ref()?;
+        self.workspaces.iter().find(|w| &w.id == id)
+    }
+
+    pub fn has_workspaces(&self) -> bool {
+        !self.workspaces.is_empty()
+    }
+
+    /// Switch the active workspace and reload its snapshot.
+    pub fn select(&mut self, id: &str) {
+        if self.selected.as_deref() == Some(id) {
+            return;
+        }
+        self.selected = Some(id.to_string());
+        self.editing_draft_id = None;
+        self.reload();
+        self.note(format!("Switched to '{id}'."));
+    }
+
+    pub fn set_pane(&mut self, pane: Pane) {
+        self.pane = pane;
+    }
+
+    /// Reload the registry list and the selected workspace's snapshot from the
+    /// engine. Cheap (SQLite reads) and always reflects on-disk truth.
+    pub fn reload(&mut self) {
+        self.workspaces = self.engine.list_workspaces().to_vec();
+        if self
+            .selected
+            .as_ref()
+            .map(|id| !self.workspaces.iter().any(|w| &w.id == id))
+            .unwrap_or(true)
+        {
+            self.selected = self.workspaces.first().map(|w| w.id.clone());
+        }
+        let Some(id) = self.selected.clone() else {
+            self.approvals.clear();
+            self.tasks.clear();
+            self.schedules.clear();
+            self.sensors.clear();
+            return;
+        };
+        self.approvals = self
+            .engine
+            .list_approvals(&id, !self.show_all_approvals)
+            .unwrap_or_default();
+        self.tasks = self.engine.list_tasks(&id).unwrap_or_default();
+        self.tasks.sort_by(|a, b| b.created_at.cmp(&a.created_at)); // newest first
+        self.schedules = self.engine.list_schedules(&id).unwrap_or_default();
+        self.sensors = self.current().map(|w| w.sensors.clone()).unwrap_or_default();
+    }
+
+    pub fn note(&mut self, msg: impl Into<String>) {
+        self.status = msg.into();
+        self.status_is_error = false;
+    }
+
+    fn fail(&mut self, msg: impl Into<String>) {
+        self.status = msg.into();
+        self.status_is_error = true;
+    }
+
+    /// Run an engine action, record its outcome, and reload. The closure returns
+    /// the success status line; any `Err` is surfaced in the status bar.
+    fn act(&mut self, f: impl FnOnce(&mut Engine) -> anyhow::Result<String>) {
+        match f(&mut self.engine) {
+            Ok(msg) => self.note(msg),
+            Err(e) => self.fail(e.to_string()),
+        }
+        self.reload();
+    }
+
+    fn require_ws(&self) -> Result<String, String> {
+        self.selected
+            .clone()
+            .ok_or_else(|| "no workspace selected".to_string())
+    }
+
+    // ---- approvals (F4) -------------------------------------------------
+
+    pub fn toggle_show_all_approvals(&mut self) {
+        self.show_all_approvals = !self.show_all_approvals;
+        self.reload();
+    }
+
+    /// Begin editing an approval's draft (loads into the shared editor).
+    pub fn begin_edit_draft(&mut self, id: String) {
+        self.editing_draft_id = Some(id);
+    }
+
+    pub fn cancel_edit_draft(&mut self) {
+        self.editing_draft_id = None;
+    }
+
+    pub fn approve(&mut self, id: String, edited_draft: Option<String>) {
+        let ws = match self.require_ws() {
+            Ok(w) => w,
+            Err(e) => return self.fail(e),
+        };
+        self.editing_draft_id = None;
+        self.act(move |eng| {
+            let result = eng.approve(&ws, &id, edited_draft)?;
+            Ok(format!("Approved {id} → {result}"))
+        });
+    }
+
+    pub fn reject(&mut self, id: String) {
+        let ws = match self.require_ws() {
+            Ok(w) => w,
+            Err(e) => return self.fail(e),
+        };
+        if self.editing_draft_id.as_deref() == Some(id.as_str()) {
+            self.editing_draft_id = None;
+        }
+        self.act(move |eng| {
+            eng.reject(&ws, &id)?;
+            Ok(format!("Rejected {id}"))
+        });
+    }
+
+    // ---- tasks (F5/F10) -------------------------------------------------
+
+    pub fn add_task(&mut self, title: String, detail: String, checkpoint: bool) {
+        let ws = match self.require_ws() {
+            Ok(w) => w,
+            Err(e) => return self.fail(e),
+        };
+        if title.trim().is_empty() {
+            return self.fail("task title is required");
+        }
+        self.act(move |eng| {
+            let t = eng.create_task(&ws, title.trim(), detail.trim(), "human", !checkpoint)?;
+            Ok(format!("Created task {} — {}", t.id, t.title))
+        });
+        self.task_form_open = false;
+        self.task_checkpoint = false;
+    }
+
+    pub fn set_task_state(&mut self, id: String, state: TaskState) {
+        let ws = match self.require_ws() {
+            Ok(w) => w,
+            Err(e) => return self.fail(e),
+        };
+        self.act(move |eng| {
+            let t = eng.set_task_state(&ws, &id, state)?;
+            Ok(format!("Task {} → {:?}", t.id, t.state))
+        });
+    }
+
+    pub fn set_task_auto(&mut self, id: String, auto: bool) {
+        let ws = match self.require_ws() {
+            Ok(w) => w,
+            Err(e) => return self.fail(e),
+        };
+        self.act(move |eng| {
+            let t = eng.set_task_auto(&ws, &id, auto)?;
+            Ok(format!(
+                "Task {} trust → {}",
+                t.id,
+                if t.auto { "auto" } else { "checkpoint" }
+            ))
+        });
+    }
+
+    // ---- schedules (F7) -------------------------------------------------
+
+    pub fn add_schedule(
+        &mut self,
+        name: String,
+        command: String,
+        cadence: Cadence,
+        every_minutes: String,
+        daily_at: String,
+    ) {
+        let ws = match self.require_ws() {
+            Ok(w) => w,
+            Err(e) => return self.fail(e),
+        };
+        if name.trim().is_empty() || command.trim().is_empty() {
+            return self.fail("schedule name and command are required");
+        }
+        let spec = match cadence {
+            Cadence::EveryMinutes => match every_minutes.trim().parse::<u64>() {
+                Ok(m) if m > 0 => ScheduleSpec::EveryMinutes { minutes: m },
+                _ => return self.fail("every-minutes must be a positive number"),
+            },
+            Cadence::DailyAt => match parse_hhmm(daily_at.trim()) {
+                Some((h, m)) => ScheduleSpec::DailyAt { hour: h, minute: m },
+                None => return self.fail("daily-at must be HH:MM (24h UTC)"),
+            },
+        };
+        let (name, command) = (name.trim().to_string(), command.trim().to_string());
+        self.act(move |eng| {
+            let s = eng.add_schedule(&ws, &name, spec, &command)?;
+            Ok(format!("Added schedule {} — {}", s.id, s.name))
+        });
+        self.schedule_form_open = false;
+    }
+
+    pub fn remove_schedule(&mut self, id: String) {
+        let ws = match self.require_ws() {
+            Ok(w) => w,
+            Err(e) => return self.fail(e),
+        };
+        self.act(move |eng| {
+            eng.remove_schedule(&ws, &id)?;
+            Ok(format!("Removed schedule {id}"))
+        });
+    }
+
+    pub fn tick(&mut self) {
+        let ws = match self.require_ws() {
+            Ok(w) => w,
+            Err(e) => return self.fail(e),
+        };
+        self.act(move |eng| {
+            let fired = eng.tick(&ws)?;
+            if fired.is_empty() {
+                Ok("No schedules due.".into())
+            } else {
+                let n = fired.len();
+                let ok = fired.iter().filter(|(_, r)| r.success).count();
+                Ok(format!("Ticked: {ok}/{n} schedule(s) ran successfully."))
+            }
+        });
+    }
+
+    // ---- sensors (F2) ---------------------------------------------------
+
+    pub fn bind_sensor(&mut self, kind: SensorKind, scope_key: String) {
+        let ws = match self.require_ws() {
+            Ok(w) => w,
+            Err(e) => return self.fail(e),
+        };
+        if scope_key.trim().is_empty() {
+            return self.fail("sensor scope (channel/chat/JQL) is required");
+        }
+        let scope_key = scope_key.trim().to_string();
+        self.act(move |eng| {
+            let label = kind.as_str(); // &'static str — read before `kind` is moved
+            eng.bind_sensor(&ws, kind, serde_json::json!({ "scope_key": scope_key.clone() }))?;
+            Ok(format!("Bound {label} sensor scoped to '{scope_key}'"))
+        });
+        self.sensor_form_open = false;
+    }
+
+    // ---- sync (F8) ------------------------------------------------------
+
+    pub fn commit(&mut self) {
+        let ws = match self.require_ws() {
+            Ok(w) => w,
+            Err(e) => return self.fail(e),
+        };
+        self.act(move |eng| {
+            let committed = eng.commit(&ws, "chore: warren snapshot (ui)")?;
+            Ok(if committed {
+                "Committed workspace snapshot.".into()
+            } else {
+                "Nothing to commit.".into()
+            })
+        });
+    }
+
+    pub fn push(&mut self) {
+        let ws = match self.require_ws() {
+            Ok(w) => w,
+            Err(e) => return self.fail(e),
+        };
+        self.act(move |eng| {
+            eng.push(&ws)?;
+            Ok("Pushed to remote.".into())
+        });
+    }
+
+    pub fn pull(&mut self) {
+        let ws = match self.require_ws() {
+            Ok(w) => w,
+            Err(e) => return self.fail(e),
+        };
+        self.act(move |eng| {
+            eng.pull(&ws)?;
+            Ok("Pulled + rebuilt working db.".into())
+        });
+    }
+
+    /// One-shot git status for the selected workspace (for the health panel).
+    pub fn sync_status(&self) -> String {
+        let Some(ws) = self.selected.as_ref() else {
+            return "no workspace".into();
+        };
+        self.engine
+            .sync_status(ws)
+            .unwrap_or_else(|e| format!("status error: {e}"))
+    }
+
+    // ---- docker (F6) ----------------------------------------------------
+
+    pub fn docker(&mut self, op: DockerOp, compose_path: String) {
+        let path = compose_path.trim().to_string();
+        if path.is_empty() {
+            return self.fail("compose file path is required");
+        }
+        let file = std::path::PathBuf::from(&path);
+        self.act(move |eng| {
+            let p = file.as_path();
+            match op {
+                DockerOp::Up => {
+                    eng.docker_up(p)?;
+                    Ok("Compose up.".into())
+                }
+                DockerOp::Down => {
+                    eng.docker_down(p)?;
+                    Ok("Compose down.".into())
+                }
+                DockerOp::Restart => {
+                    eng.docker_restart(p)?;
+                    Ok("Compose restarted.".into())
+                }
+                DockerOp::Status => {
+                    let s = eng.docker_status(p)?;
+                    Ok(if s.trim().is_empty() {
+                        "No services reported.".into()
+                    } else {
+                        s.trim().to_string()
+                    })
+                }
+            }
+        });
+    }
+
+    // ---- workspaces (F1) ------------------------------------------------
+
+    pub fn add_workspace(
+        &mut self,
+        id: String,
+        path: String,
+        credential: String,
+        name: String,
+        remote: String,
+    ) {
+        if id.trim().is_empty() || path.trim().is_empty() || credential.trim().is_empty() {
+            return self.fail("workspace id, path, and credential are required");
+        }
+        let id = id.trim().to_string();
+        let path = path.trim().to_string();
+        let credential = credential.trim().to_string();
+        let name = if name.trim().is_empty() {
+            id.clone()
+        } else {
+            name.trim().to_string()
+        };
+        let remote = {
+            let r = remote.trim();
+            (!r.is_empty()).then(|| r.to_string())
+        };
+        let new_id = id.clone();
+        self.act(move |eng| {
+            let w = eng.add_workspace(&id, &name, &path, &credential, remote)?;
+            Ok(format!("Added workspace '{}' at {}", w.id, w.repo_path))
+        });
+        if !self.status_is_error {
+            self.selected = Some(new_id);
+            self.workspace_form_open = false;
+            self.reload();
+        }
+    }
+
+    pub fn remove_workspace(&mut self, id: String) {
+        self.act(move |eng| {
+            eng.remove_workspace(&id)?;
+            Ok(format!("Removed '{id}' from registry (folder left on disk)"))
+        });
+    }
+
+    /// Run an ad-hoc agent prompt (F6) — the agent box on the Tasks pane.
+    pub fn run_agent(&mut self, prompt: String) {
+        let ws = match self.require_ws() {
+            Ok(w) => w,
+            Err(e) => return self.fail(e),
+        };
+        if prompt.trim().is_empty() {
+            return self.fail("prompt is empty");
+        }
+        let prompt = prompt.trim().to_string();
+        self.act(move |eng| {
+            let r = eng.run(&ws, &prompt)?;
+            Ok(if r.success {
+                format!("Agent run ok ({} bytes out).", r.stdout.len())
+            } else {
+                format!("Agent run failed: {}", r.stderr.trim())
+            })
+        });
+    }
+}
+
+fn parse_hhmm(s: &str) -> Option<(u8, u8)> {
+    let (h, m) = s.split_once(':')?;
+    let h: u8 = h.parse().ok()?;
+    let m: u8 = m.parse().ok()?;
+    (h < 24 && m < 60).then_some((h, m))
+}

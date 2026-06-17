@@ -19,3 +19,4 @@ tags: [memory, index]
 
 ## Lessons
 - [`sqlite-sys-pin-stable-rust`](lessons/sqlite-sys-pin-stable-rust.md) — pin `libsqlite3-sys =0.35` / `rusqlite 0.37`; newer sys uses unstable `cfg_select!` and won't build on stable rustc.
+- [`gpui-from-cratesio`](lessons/gpui-from-cratesio.md) — use `gpui = "0.2.2"` from crates.io (self-contained, edition 2024), not a Zed git rev (huge clone + `[patch]` breakage).

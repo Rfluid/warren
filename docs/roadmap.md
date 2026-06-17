@@ -7,6 +7,7 @@ last_verified: 2026-06-17
 source_refs:
   - path: crates/warren-core/src/engine.rs
   - path: crates/warren-cli/src/main.rs
+  - path: crates/warren-ui/src/app.rs
 owner: "@rfluid"
 tags: [docs, roadmap]
 ---
@@ -66,8 +67,12 @@ cross-workspace dashboards.
   | forbid`, `approve`/`reject`, actuators (`git.commit`, `task.*`,
   `memory.write`, outward `*.send` → git-tracked outbox). **Outward sends can
   never be `Auto`** (enforced in `approval::decide`, covered by tests).
-- **Step 5 ◐** — `warren-ui` is a text dashboard over the same core API until a
-  GPUI Zed rev is pinned (GPUI needs a system GPU/font stack to build here).
+- **Step 5 ✅** — `warren-ui` is a real **GPUI desktop app** (`gpui = "0.2.2"` from
+  crates.io — published crate, no Zed monorepo clone): workspace switcher sidebar +
+  add form, tabbed panes (Approvals approve/reject/edit-draft, Tasks state + trust,
+  Schedules add/remove/tick, Sensors, Sync & docker health), status bar. Thin client
+  over `Engine`. The text dashboard remains as the `--no-default-features` fallback
+  (`just ui` = desktop, `just ui-text` = fallback).
 - **Step 6 ◐** — docker supervisor (`up`/`down`/`restart`/`status`) is wired;
   the WhatsApp bridge compose + adapter is the remaining work.
 

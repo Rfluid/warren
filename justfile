@@ -34,9 +34,13 @@ run *ARGS:
 dev *ARGS:
     WARREN_HOME="{{home}}" cargo run -q -p warren-cli -- {{ARGS}}
 
-# Launch the warren-ui dashboard (text stand-in until GPUI is pinned).
+# Launch the warren-ui GPUI desktop app (thin client over warren-core).
 ui:
     cargo run -q -p warren-ui
+
+# Launch the no-GPU text dashboard fallback (no display/font stack needed).
+ui-text:
+    cargo run -q -p warren-ui --no-default-features
 
 # Run one scheduler tick for a workspace. Example: `just tick work`.
 tick WORKSPACE:

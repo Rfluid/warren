@@ -10,12 +10,18 @@ description = "Warren desktop UI, built with GPUI."
 name = "warren-ui"
 path = "src/main.rs"
 
+[features]
+# The real desktop app (GPUI). Default on. Build the text fallback dashboard
+# with `--no-default-features` (no GPU/display/font stack required).
+default = ["desktop"]
+desktop = ["dep:gpui"]
+
 [dependencies]
 warren-types = { path = "../warren-types" }
 warren-core = { path = "../warren-core" }
 anyhow.workspace = true
-# GPUI is consumed as a git dependency from Zed (not yet on crates.io) and needs
-# a system GPU/font stack to build. Until that rev is pinned, this binary renders
-# a text dashboard over the SAME core API boundary the GPUI app will use, so the
-# thin-client design is exercised today. Uncomment + pin a rev to wire the GUI:
-# gpui = { git = "https://github.com/zed-industries/zed", rev = "<pin-me>" }
+serde_json.workspace = true
+# GPUI (Zed's GPU UI framework), pinned at the workspace root. Optional so the
+# crate still builds a text fallback where a GPU/display stack is unavailable
+# (`--no-default-features`). See docs/architecture.md (UI = thin client over core).
+gpui = { workspace = true, optional = true }
