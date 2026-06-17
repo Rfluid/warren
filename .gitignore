@@ -3,6 +3,9 @@
 **/*.rs.bk
 Cargo.lock
 
+# Dev/demo sandbox created by justfile recipes
+/.dev/
+
 # Local ephemeral state (the SQLite index/queue — NOT the durable git store)
 *.db
 *.db-wal
