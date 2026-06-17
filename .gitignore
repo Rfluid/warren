@@ -1,0 +1,18 @@
+# Rust
+/target
+**/*.rs.bk
+Cargo.lock
+
+# Local ephemeral state (the SQLite index/queue — NOT the durable git store)
+*.db
+*.db-wal
+*.db-shm
+/.warren/
+
+# Secrets / credentials — never commit
+*.secret
+.env
+credentials/
+
+# OS
+.DS_Store

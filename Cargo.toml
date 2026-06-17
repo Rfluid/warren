@@ -1,0 +1,30 @@
+# Warren — Cargo workspace root.
+# Local-first agent orchestrator with human-in-the-loop approval gates.
+# See docs/architecture.md for the component map.
+[workspace]
+resolver = "2"
+members = [
+    "crates/warren-types",   # shared domain types (Workspace, ApprovalRequest, ProposedTask, ...)
+    "crates/warren-core",    # orchestration engine: registry, scheduler, approval queue, agent runner, docker supervisor, local API
+    "crates/warren-cli",     # `warren` binary — drives the core
+    "crates/warren-ui",      # GPUI desktop app (reads/writes core via local API)
+]
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+authors = ["@rfluid <ruy.vieiraneto@gmail.com>"]
+repository = ""
+
+[workspace.dependencies]
+# Common deps pinned once, inherited by member crates via `dep.workspace = true`.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+anyhow = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+# GPUI is not yet published to crates.io; consumed as a git dependency from Zed.
+# Pin a specific rev when wiring the UI crate for real.
+# gpui = { git = "https://github.com/zed-industries/zed", rev = "<pin-me>" }
