@@ -15,3 +15,4 @@ warren-core = { path = "../warren-core" }
 warren-types = { path = "../warren-types" }
 anyhow.workspace = true
 tokio.workspace = true
+clap.workspace = true

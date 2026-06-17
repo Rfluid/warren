@@ -64,8 +64,8 @@ still cannot send anything that hasn't passed the human gate.
 |---|---|
 | `warren-types` | Shared domain types: `Workspace`, `SensorBinding`, `ApprovalPolicy`, `ApprovalRequest`, `Task`. |
 | `warren-core` | Orchestration engine. Modules: `registry`, `scheduler`, `approval`, `runner`, `docker`, `api`. |
-| `warren-cli` | `warren` binary. Drives the core. |
-| `warren-ui` | GPUI desktop app. Reads/writes core via the local API. |
+| `warren-cli` | `warren` binary. Drives the core. Argument parsing via **clap** (derive). |
+| `warren-ui` | Desktop app built with **GPUI** (Zed's UI framework). Reads/writes core via the local API. |
 
 Sensors and actuators will become their own crates / MCP servers once the core
 is real (currently noted as TODO module boundaries in `warren-core`).
