@@ -1,0 +1,177 @@
+name: Bug report
+description: Report a bug, regression, or platform compatibility issue in Warren.
+title: "<area>(<platform>): <one-line symptom>"
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to file a bug! A few notes before you start:
+
+        - **Search existing issues first**: <https://github.com/Rfluid/warren/issues?q=is%3Aissue>. Comment on an existing thread instead of opening a duplicate.
+        - **Title format**: `<area>(<platform>): <one-line symptom>` — e.g. `scheduler(linux): tick fires a schedule twice when the interval is under a minute`. Mirrors Warren's commit-message convention.
+        - **Don't paste secrets**: no OAuth tokens, no agent credentials, no contents of `~/.claude/.credentials.json`, no Docker registry logins. Redact workspace names and credential identifiers if you'd rather not share them.
+        - **Approval gates are by design**: Warren queues outbound actuator actions (git push, messages, …) for human approval. If an action "didn't happen", check `warren queue list <workspace>` first — it may be waiting on you, not broken.
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: One or two sentences describing the bug. Lead with the symptom, not the suspected cause.
+      placeholder: "`warren tick work` re-runs an already-approved git.commit action on every invocation instead of marking it done."
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      description: Pick the OS family.
+      options:
+        - Linux
+        - macOS
+        - Windows
+    validations:
+      required: true
+
+  - type: input
+    id: os_version
+    attributes:
+      label: OS / kernel version
+      description: e.g. `Fedora 40 (kernel 6.9.4)`, `Ubuntu 24.04`, `macOS 14.5`, `Windows 11 23H2 build 22631.3593`.
+      placeholder: "Ubuntu 24.04, kernel 6.8.0"
+    validations:
+      required: true
+
+  - type: input
+    id: warren_version
+    attributes:
+      label: Warren version
+      description: Output of `warren --version`. If the binary won't start, paste the release tag you installed or the commit you built from.
+      placeholder: "warren 0.0.1"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install_method
+    attributes:
+      label: Install method
+      description: How did you get Warren onto the machine?
+      options:
+        - GitHub Releases archive via install.sh (Linux/macOS)
+        - GitHub Releases archive via install.ps1 (Windows)
+        - Built from source via ./install.sh
+        - Built from source via cargo build (cargo run -p warren-cli)
+        - Distro / Homebrew / other package manager
+        - Other (describe below)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which subsystem of Warren is affected? Pick the closest match; you can elaborate in the steps section.
+      options:
+        - Installer / build script
+        - CLI parsing / command surface (warren-cli)
+        - Workspace registry
+        - Sensors (inbound signal sources)
+        - Tasks
+        - Approval queue / human-in-the-loop gates
+        - Scheduler (warren tick)
+        - Actuators (git, messaging, …)
+        - Agent runner
+        - Git sync
+        - Docker supervisor
+        - Engine API / state store (WARREN_HOME)
+        - warren-ui dashboard
+        - Configuration
+        - Other (describe below)
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Numbered list. Start from a clean state if you can ("after a fresh install with an empty WARREN_HOME…"). Prefer the exact `warren …` commands you ran.
+      value: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      placeholder: "After approving the request, `warren tick` should mark it done and append a single entry to outbox.jsonl."
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      placeholder: "Every `warren tick` re-emits the same approved action; outbox.jsonl grows by one duplicate line per tick."
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / command output
+      description: |
+        Paste the most relevant captures. Useful sources:
+        - Re-run the failing command with `RUST_LOG=debug warren …` and paste stderr.
+        - Relevant state files under WARREN_HOME (default `~/.local/share/warren`) or the workspace's `state/` directory (e.g. `outbox.jsonl`), with secrets redacted.
+        Use fenced code blocks (triple backticks) so output stays formatted.
+      render: text
+      placeholder: |
+        $ RUST_LOG=debug warren tick work
+        ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: regression
+    attributes:
+      label: Was it ever working?
+      description: If yes, what changed around the time it broke? (Warren update, OS update, Rust toolchain, Docker version, etc.) If you can name the last known good Warren version, please do.
+      placeholder: "Worked on the previous commit; broke after pulling main."
+    validations:
+      required: false
+
+  - type: textarea
+    id: workarounds
+    attributes:
+      label: Workarounds tried
+      description: Anything you tried before filing — reinstall, reset WARREN_HOME, re-register the workspace, etc.
+      value: |
+        -
+        -
+    validations:
+      required: false
+
+  - type: textarea
+    id: hypothesis
+    attributes:
+      label: Possible cause / hypothesis
+      description: |
+        Optional. Only include if you have *evidence* — a stack trace pointing at a function, a `git bisect` result, a code path you read. Reference paths like `crates/warren-core/src/scheduler.rs:120`. Speculation without evidence is fine to leave blank; the maintainers prefer "I don't know" over guesses.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Pre-submission checklist
+      options:
+        - label: I searched [open and closed issues](https://github.com/Rfluid/warren/issues?q=is%3Aissue) and this is not a duplicate (or it's a regression of a closed one — I'll mention the original below).
+          required: true
+        - label: The logs/output above do not contain OAuth tokens, API keys, agent credentials, or any other secret.
+          required: true
+        - label: I'm reporting a bug, not asking how to use Warren. (Usage questions belong in a discussion, not an issue.)
+          required: true

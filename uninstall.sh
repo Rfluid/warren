@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Warren uninstall script — Linux + macOS.
+#
+# Mirrors the `just uninstall` recipe so the README can curl this file
+# directly (`curl -fsSL .../uninstall.sh | bash`) without requiring the
+# user to have `just` / `cargo` / a cloned checkout.
+#
+# Removes the `warren` binary from ~/.local/bin. Warren installs no
+# autostart units, desktop entries, or tray integration, so there is
+# nothing else on the system to tear down.
+#
+# Workspace data lives inside each registered workspace and under
+# WARREN_HOME (~/.local/share/warren by default) — both are preserved by
+# design; remove them by hand if you want a clean slate.
+
+set -euo pipefail
+
+case "$(uname -s)" in
+    Linux|Darwin)
+        # Stop any running scheduler/agent process, then remove the binary.
+        pkill -x warren 2>/dev/null || true
+        rm -f ~/.local/bin/warren
+        ;;
+    MINGW*|MSYS*|CYGWIN*)
+        cat >&2 <<'EOF'
+error: this script is for Linux/macOS only.
+
+Run the PowerShell uninstaller instead (from PowerShell, not Git Bash):
+    iex (irm https://raw.githubusercontent.com/Rfluid/warren/main/scripts/uninstall.ps1)
+EOF
+        exit 1
+        ;;
+    *)
+        echo "warning: unknown OS, removing binary only" >&2
+        rm -f ~/.local/bin/warren
+        ;;
+esac
+
+echo "✔ Removed warren binary (workspace data + WARREN_HOME preserved)"
