@@ -67,6 +67,42 @@ ci: fmt-check lint test
 doc:
     cargo doc -p warren-core --no-deps --open
 
+# Run every CI check locally and auto-fix formatting before opening a PR.
+pre-pr:
+    bash scripts/pre-pr.sh
+
+# ── Install / release ──────────────────────────────────────────────────
+
+# Build + install the `warren` CLI to ~/.local/bin. Forwards installer
+# flags (e.g. `just install --mode release --version v1.2.3`).
+install *args:
+    ./install.sh {{args}}
+
+# Windows install (run from PowerShell). Forwards installer flags.
+install-windows *args:
+    powershell -ExecutionPolicy Bypass -File scripts/install.ps1 {{args}}
+
+# Reinstall on top of an existing install (uninstall, then install).
+update *args:
+    just uninstall
+    just install {{args}}
+
+update-windows *args:
+    just uninstall-windows
+    just install-windows {{args}}
+
+# Remove the installed `warren` binary (workspace data + WARREN_HOME kept).
+uninstall:
+    ./uninstall.sh
+
+uninstall-windows:
+    powershell -ExecutionPolicy Bypass -File scripts/uninstall.ps1
+
+# Bump changed-crate + master-crate versions ahead of a release tag.
+# Forwards flags (e.g. `just prepare-release --dry-run`).
+prepare-release *args:
+    bash scripts/prepare-release.sh {{args}}
+
 # ── Project docs / framework ───────────────────────────────────────────
 
 # Regenerate the audit task index.
