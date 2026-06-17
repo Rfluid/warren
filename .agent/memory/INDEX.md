@@ -16,3 +16,6 @@ tags: [memory, index]
 
 ## Patterns
 - [`architecture-invariants`](patterns/architecture-invariants.md) — the five non-negotiable invariants (sensors never act, two-class approval gate, SQLite-durable-git-synced, no secrets in git, workspace isolation).
+
+## Lessons
+- [`sqlite-sys-pin-stable-rust`](lessons/sqlite-sys-pin-stable-rust.md) — pin `libsqlite3-sys =0.35` / `rusqlite 0.37`; newer sys uses unstable `cfg_select!` and won't build on stable rustc.

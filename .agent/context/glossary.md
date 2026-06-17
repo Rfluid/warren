@@ -3,7 +3,7 @@ title: Glossary
 status: current
 version: 0.1.0
 last_updated: 2026-06-16
-last_verified: 2026-06-16
+last_verified: 2026-06-17
 source_refs:
   - path: crates/warren-types/src/lib.rs
 owner: "@rfluid"

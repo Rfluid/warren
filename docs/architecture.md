@@ -67,8 +67,11 @@ still cannot send anything that hasn't passed the human gate.
 | `warren-cli` | `warren` binary. Drives the core. Argument parsing via **clap** (derive). |
 | `warren-ui` | Desktop app built with **GPUI** (Zed's UI framework). Reads/writes core via the local API. |
 
-Sensors and actuators will become their own crates / MCP servers once the core
-is real (currently noted as TODO module boundaries in `warren-core`).
+`warren-core` modules are now real: `registry`, `store` (SQLite + text export),
+`approval`, `actuators`, `scheduler`, `runner`, `docker`, `sync`, `sensors`, and
+the `engine` façade (the API boundary). Sensors and actuators live as in-process
+modules today; they can be split into their own crates / MCP servers later
+without changing the gate (the `Sensor` trait already holds no actuator).
 
 ## Key design decisions
 

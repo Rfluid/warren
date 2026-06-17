@@ -2,9 +2,11 @@
 title: Warren — build roadmap
 status: current
 version: 0.1.0
-last_updated: 2026-06-16
-last_verified: 2026-06-16
-source_refs: []
+last_updated: 2026-06-17
+last_verified: 2026-06-17
+source_refs:
+  - path: crates/warren-core/src/engine.rs
+  - path: crates/warren-cli/src/main.rs
 owner: "@rfluid"
 tags: [docs, roadmap]
 ---
@@ -46,5 +48,30 @@ Jira sensor; richer approval policies; per-repo scheduled maintenance tasks;
 cross-workspace dashboards.
 
 ## Status
-At Step 0 — scaffold + docs committed. No core logic implemented yet
-(crates are documented skeletons).
+
+**Steps 1–4 implemented** (2026-06-17), plus the scaffolding for 5–6:
+
+- **Step 1 ✅** — `warren-core` engine: machine-local workspace registry
+  (`$WARREN_HOME/registry.json`) + per-workspace SQLite store
+  (`.warren/state.db`) serialized to git-tracked text (`state/*.json`, D1=b).
+  In-process `Engine` is the API boundary (Q5: in-process for v1). CLI:
+  `warren workspace add|list|show|remove` with folder scaffolding + first commit.
+- **Step 2 ✅** — scheduler (`EveryMinutes` / `DailyAt` UTC) + agent runner
+  (`claude -p` headless, isolated `CLAUDE_CONFIG_DIR` per credential;
+  `WARREN_AGENT_CMD` override). `warren tick` / `warren run`.
+- **Step 3 ◐** — sensor trait + cursor plumbing (`poll` advances persisted
+  cursors); pull-only by construction. Real Discord adapter is the remaining
+  work (fixture sensor covers the cursor logic in tests).
+- **Step 4 ✅** — approval queue end to end: `propose → decide → auto-fire | queue
+  | forbid`, `approve`/`reject`, actuators (`git.commit`, `task.*`,
+  `memory.write`, outward `*.send` → git-tracked outbox). **Outward sends can
+  never be `Auto`** (enforced in `approval::decide`, covered by tests).
+- **Step 5 ◐** — `warren-ui` is a text dashboard over the same core API until a
+  GPUI Zed rev is pinned (GPUI needs a system GPU/font stack to build here).
+- **Step 6 ◐** — docker supervisor (`up`/`down`/`restart`/`status`) is wired;
+  the WhatsApp bridge compose + adapter is the remaining work.
+
+Git sync engine (F8): `commit` (export-text-first) / `push` / `pull --rebase`
+with conflict surfacing + DB rebuild (D3). Roadmap **Step 0 / Q1** (real
+multi-subscription auth spike) is still open — the credential-dir wiring is in
+place but the auth mechanics need verifying against a live Claude subscription.

@@ -71,5 +71,12 @@ and are referenced from config by `CredentialRef.name`.
 ## Core types
 
 See `crates/warren-types/src/lib.rs`: `Workspace`, `CredentialRef`,
-`SensorBinding`, `SensorKind`, `ApprovalPolicy`, `ApprovalRule`,
-`ApprovalDecision`, `ApprovalRequest`, `ApprovalState`, `Task`, `TaskState`.
+`SensorBinding`, `SensorKind`, `SensorCursor`, `ApprovalPolicy`, `ApprovalRule`,
+`ApprovalDecision`, `ApprovalRequest`, `ApprovalState`, `Task`, `TaskState`,
+`Schedule`, `ScheduleSpec`, plus the `is_outward()` classifier that the approval
+engine uses to enforce the always-gate-outward invariant.
+
+The SQLite schema (per workspace) and the text serialization live in
+`crates/warren-core/src/store.rs`; tables are `tasks`, `approvals`, `schedules`,
+`cursors`, `config`, each exported to `state/<table>.json` on commit and rebuilt
+on pull.

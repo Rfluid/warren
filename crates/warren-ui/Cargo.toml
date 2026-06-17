@@ -12,7 +12,10 @@ path = "src/main.rs"
 
 [dependencies]
 warren-types = { path = "../warren-types" }
+warren-core = { path = "../warren-core" }
 anyhow.workspace = true
-# GPUI is consumed as a git dependency from Zed (not yet on crates.io).
-# Uncomment and pin a rev when wiring the UI for real:
+# GPUI is consumed as a git dependency from Zed (not yet on crates.io) and needs
+# a system GPU/font stack to build. Until that rev is pinned, this binary renders
+# a text dashboard over the SAME core API boundary the GPUI app will use, so the
+# thin-client design is exercised today. Uncomment + pin a rev to wire the GUI:
 # gpui = { git = "https://github.com/zed-industries/zed", rev = "<pin-me>" }

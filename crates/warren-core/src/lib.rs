@@ -1,39 +1,43 @@
 //! Warren orchestration engine.
 //!
-//! Owns the runtime that ties sensors, the brain, and actuators together while
-//! enforcing the approval gate. Skeleton only — module boundaries are fixed,
-//! bodies are TODO. See `docs/architecture.md` and `docs/roadmap.md`.
+//! Ties sensors, the brain, and actuators together while enforcing the approval
+//! gate. The public entrypoint is [`engine::Engine`] — the narrow, serializable
+//! API boundary that every surface (CLI now, GPUI UI / cloud workers later)
+//! talks to (see `docs/architecture.md`, `docs/roadmap.md`).
+//!
+//! The five non-negotiable invariants (`.agent/memory/patterns/architecture-invariants.md`):
+//!   1. Sensors never act ([`sensors`] exposes no actuator).
+//!   2. No actuator fires without passing the queue; outward `*.send` can never
+//!      be `Auto` (enforced in [`approval::decide`]).
+//!   3. SQLite is durable, git-synced as text ([`store`] export/import).
+//!   4. Secrets never enter git (referenced by `CredentialRef`; `credentials/`
+//!      and `.warren/` are gitignored in every scaffolded workspace).
+//!   5. Workspace is the isolation boundary ([`registry`]).
 
-/// Workspace registry: load/list workspaces and resolve their credentials.
-pub mod registry {
-    //! TODO: load workspace configs, resolve `CredentialRef` to isolated
-    //! Claude config dirs (one per subscription).
-}
+pub mod actuators;
+pub mod approval;
+pub mod docker;
+pub mod engine;
+pub mod error;
+pub mod registry;
+pub mod runner;
+pub mod scheduler;
+pub mod sensors;
+pub mod store;
+pub mod sync;
+mod util;
 
-/// Cron-like scheduler. Each tick may run a repo task or poll a sensor.
-pub mod scheduler {
-    //! TODO: per-workspace schedules; persists cursors so polls are incremental.
-}
+pub use engine::Engine;
+pub use error::{Error, Result};
 
-/// The approval queue — the safety core. No actuator fires without passing here.
-pub mod approval {
-    //! TODO: enqueue `ApprovalRequest`, apply `ApprovalPolicy`, expose
-    //! approve/reject to the UI, execute on approval.
-}
-
-/// Agent runner: spawns a Claude agent for a scheduled task in a workspace,
-/// with that workspace's credential and permitted sensor/actuator tools.
-pub mod runner {
-    //! TODO: invoke Claude (headless) with workspace-scoped MCP tool set.
-}
-
-/// Docker supervisor: up/down/restart side composes (e.g. WhatsApp bridge),
-/// with health checks so the brain can detect and relaunch a dead bridge.
-pub mod docker {
-    //! TODO: wrap `docker compose` lifecycle + health polling.
-}
-
-/// Local API the UI and CLI talk to (loopback only).
+/// The local API the UI and CLI talk to (loopback / in-process).
+///
+/// V1 is in-process: surfaces link [`Engine`] directly. The boundary is kept
+/// narrow and serializable so it can later sit behind a loopback socket (Q5)
+/// without callers changing — that is what makes the cloud-split structural.
 pub mod api {
-    //! TODO: expose registry, queue, scheduler, docker over a local transport.
+    pub use crate::engine::Engine;
 }
+
+// Re-export the domain types so downstream crates can depend on warren-core alone.
+pub use warren_types as types;

@@ -4,8 +4,8 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/warren-types",   # shared domain types (Workspace, ApprovalRequest, ProposedTask, ...)
-    "crates/warren-core",    # orchestration engine: registry, scheduler, approval queue, agent runner, docker supervisor, local API
+    "crates/warren-types",   # shared domain types (Workspace, ApprovalRequest, Task, Schedule, ...)
+    "crates/warren-core",    # orchestration engine: registry, store, scheduler, approval queue, actuators, agent runner, docker supervisor, git sync, engine API
     "crates/warren-cli",     # `warren` binary — drives the core
     "crates/warren-ui",      # GPUI desktop app (reads/writes core via local API)
 ]

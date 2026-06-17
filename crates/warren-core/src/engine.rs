@@ -1,0 +1,327 @@
+//! `Engine` — the orchestration façade and the API boundary every surface
+//! (CLI now, GPUI UI and any cloud worker later) talks to.
+//!
+//! V1 is in-process (Q5): the CLI links the engine directly. The boundary is
+//! kept *narrow and serializable* — every method takes/returns plain domain
+//! types — so it can later sit behind a loopback socket without callers changing.
+
+use std::path::{Path, PathBuf};
+
+use warren_types::{Schedule, ScheduleSpec, SensorBinding, SensorKind, Task, TaskState, Workspace};
+
+use crate::approval::{self, Proposal, Proposed};
+use crate::error::{Error, Result};
+use crate::registry::Registry;
+use crate::runner::{self, RunResult};
+use crate::scheduler;
+use crate::store::{new_task, WorkspaceStore};
+use crate::util::now;
+
+pub struct Engine {
+    registry: Registry,
+}
+
+impl Engine {
+    /// Open the engine against the default warren home (`$WARREN_HOME` or `~/.warren`).
+    pub fn open_default() -> Result<Self> {
+        Self::open(Registry::default_home())
+    }
+
+    pub fn open(home: impl AsRef<Path>) -> Result<Self> {
+        Ok(Engine {
+            registry: Registry::open(home)?,
+        })
+    }
+
+    pub fn registry(&self) -> &Registry {
+        &self.registry
+    }
+
+    // ---- workspaces (F1/F2) --------------------------------------------
+
+    pub fn add_workspace(
+        &mut self,
+        id: &str,
+        display_name: &str,
+        repo_path: &str,
+        credential: &str,
+        git_remote: Option<String>,
+    ) -> Result<Workspace> {
+        self.registry
+            .add(id, display_name, repo_path, credential, git_remote)
+    }
+
+    pub fn list_workspaces(&self) -> &[Workspace] {
+        self.registry.list()
+    }
+
+    pub fn get_workspace(&self, id: &str) -> Result<&Workspace> {
+        self.registry.get(id)
+    }
+
+    pub fn remove_workspace(&mut self, id: &str) -> Result<()> {
+        self.registry.remove(id)
+    }
+
+    pub fn bind_sensor(
+        &mut self,
+        id: &str,
+        kind: SensorKind,
+        scope: serde_json::Value,
+    ) -> Result<()> {
+        self.registry.add_sensor(id, SensorBinding { kind, scope })
+    }
+
+    fn store(&self, id: &str) -> Result<WorkspaceStore> {
+        self.registry.store(id)
+    }
+
+    // ---- tasks (F5) -----------------------------------------------------
+
+    pub fn create_task(
+        &self,
+        ws: &str,
+        title: &str,
+        detail: &str,
+        source: &str,
+        auto: bool,
+    ) -> Result<Task> {
+        let store = self.store(ws)?;
+        let t = new_task(&ws.to_string(), title, detail, source, auto);
+        store.upsert_task(&t)?;
+        Ok(t)
+    }
+
+    pub fn list_tasks(&self, ws: &str) -> Result<Vec<Task>> {
+        self.store(ws)?.list_tasks()
+    }
+
+    pub fn get_task(&self, ws: &str, id: &str) -> Result<Task> {
+        self.store(ws)?
+            .get_task(id)?
+            .ok_or_else(|| Error::TaskNotFound(id.to_string()))
+    }
+
+    pub fn set_task_state(&self, ws: &str, id: &str, state: TaskState) -> Result<Task> {
+        let store = self.store(ws)?;
+        let mut t = store
+            .get_task(id)?
+            .ok_or_else(|| Error::TaskNotFound(id.to_string()))?;
+        t.state = state;
+        t.updated_at = now();
+        store.upsert_task(&t)?;
+        Ok(t)
+    }
+
+    /// Toggle the per-task trust setting (F10). Outward sends still always gate.
+    pub fn set_task_auto(&self, ws: &str, id: &str, auto: bool) -> Result<Task> {
+        let store = self.store(ws)?;
+        let mut t = store
+            .get_task(id)?
+            .ok_or_else(|| Error::TaskNotFound(id.to_string()))?;
+        t.auto = auto;
+        t.updated_at = now();
+        store.upsert_task(&t)?;
+        Ok(t)
+    }
+
+    // ---- approval queue (F4) -------------------------------------------
+
+    /// Propose an actuator call through the gate. Outward sends land as pending
+    /// drafts; internal Auto work fires immediately.
+    pub fn propose(&self, ws: &str, p: Proposal) -> Result<Proposed> {
+        let workspace = self.registry.get(ws)?.clone();
+        let store = self.store(ws)?;
+        approval::propose(
+            &store,
+            Path::new(&workspace.repo_path),
+            &workspace.approval_policy,
+            p,
+        )
+    }
+
+    pub fn list_approvals(
+        &self,
+        ws: &str,
+        only_pending: bool,
+    ) -> Result<Vec<warren_types::ApprovalRequest>> {
+        self.store(ws)?.list_approvals(only_pending)
+    }
+
+    pub fn approve(&self, ws: &str, id: &str, edited_draft: Option<String>) -> Result<String> {
+        let workspace = self.registry.get(ws)?.clone();
+        let store = self.store(ws)?;
+        approval::approve(&store, Path::new(&workspace.repo_path), id, edited_draft)
+    }
+
+    pub fn reject(&self, ws: &str, id: &str) -> Result<()> {
+        let store = self.store(ws)?;
+        approval::reject(&store, id)
+    }
+
+    // ---- schedules (F7) -------------------------------------------------
+
+    pub fn add_schedule(
+        &self,
+        ws: &str,
+        name: &str,
+        spec: ScheduleSpec,
+        command: &str,
+    ) -> Result<Schedule> {
+        let store = self.store(ws)?;
+        let s = scheduler::new_schedule(&ws.to_string(), name, spec, command);
+        store.upsert_schedule(&s)?;
+        Ok(s)
+    }
+
+    pub fn list_schedules(&self, ws: &str) -> Result<Vec<Schedule>> {
+        self.store(ws)?.list_schedules()
+    }
+
+    pub fn remove_schedule(&self, ws: &str, id: &str) -> Result<()> {
+        if !self.store(ws)?.delete_schedule(id)? {
+            return Err(Error::ScheduleNotFound(id.to_string()));
+        }
+        Ok(())
+    }
+
+    /// Run all due schedules in a workspace once (one scheduler tick). Returns
+    /// `(schedule, run result)` per fired entry.
+    pub fn tick(&self, ws: &str) -> Result<Vec<(Schedule, RunResult)>> {
+        let workspace = self.registry.get(ws)?.clone();
+        let cred = self.registry.credential_dir(&workspace);
+        let store = self.store(ws)?;
+        let mut fired = Vec::new();
+        for mut s in scheduler::due(&store, None)? {
+            let result = runner::run_agent(&cred, &workspace, &s.command)?;
+            s.last_run = Some(now());
+            store.upsert_schedule(&s)?;
+            fired.push((s, result));
+        }
+        Ok(fired)
+    }
+
+    // ---- interactive agent (F6) ----------------------------------------
+
+    /// Run the workspace agent once with an ad-hoc prompt.
+    pub fn run(&self, ws: &str, prompt: &str) -> Result<RunResult> {
+        let workspace = self.registry.get(ws)?.clone();
+        let cred = self.registry.credential_dir(&workspace);
+        runner::run_agent(&cred, &workspace, prompt)
+    }
+
+    // ---- sync (F8) ------------------------------------------------------
+
+    fn repo(&self, ws: &str) -> Result<PathBuf> {
+        Ok(PathBuf::from(&self.registry.get(ws)?.repo_path))
+    }
+
+    /// Export durable state to text and commit it (durable-as-text, D1=b).
+    pub fn commit(&self, ws: &str, message: &str) -> Result<bool> {
+        let store = self.store(ws)?;
+        store.export_text()?;
+        crate::sync::commit_all(&self.repo(ws)?, message)
+    }
+
+    pub fn push(&self, ws: &str) -> Result<()> {
+        crate::sync::push(&self.repo(ws)?)
+    }
+
+    pub fn pull(&self, ws: &str) -> Result<()> {
+        let repo = self.repo(ws)?;
+        crate::sync::pull(&repo)?;
+        // Rebuild the working DB from the freshly-pulled text state.
+        let mut store = self.store(ws)?;
+        store.import_text()?;
+        Ok(())
+    }
+
+    pub fn sync_status(&self, ws: &str) -> Result<String> {
+        crate::sync::status(&self.repo(ws)?)
+    }
+
+    // ---- docker (F2/F6) -------------------------------------------------
+
+    pub fn docker_up(&self, file: &Path) -> Result<()> {
+        crate::docker::up(file)
+    }
+    pub fn docker_down(&self, file: &Path) -> Result<()> {
+        crate::docker::down(file)
+    }
+    pub fn docker_restart(&self, file: &Path) -> Result<()> {
+        crate::docker::restart(file)
+    }
+    pub fn docker_status(&self, file: &Path) -> Result<String> {
+        crate::docker::status(file)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+    use warren_types::ApprovalState;
+
+    #[test]
+    fn end_to_end_outward_send_gates_then_fires() {
+        let home = tempdir().unwrap();
+        let repo = tempdir().unwrap();
+        std::env::set_var("WARREN_HOME", home.path());
+
+        let mut engine = Engine::open(home.path()).unwrap();
+        engine
+            .add_workspace(
+                "work",
+                "Work",
+                repo.path().to_str().unwrap(),
+                "work-sub",
+                None,
+            )
+            .unwrap();
+
+        // Internal work auto-fires (creates a task via actuator).
+        let proposed = engine
+            .propose(
+                "work",
+                Proposal::new(
+                    "task.create",
+                    serde_json::json!({"title": "triage", "detail": "from msg"}),
+                ),
+            )
+            .unwrap();
+        assert!(matches!(proposed, Proposed::Executed { .. }));
+        assert_eq!(engine.list_tasks("work").unwrap().len(), 1);
+
+        // Outward send is forced to pending even though default policy is Auto.
+        let proposed = engine
+            .propose(
+                "work",
+                Proposal::new("whatsapp.send", serde_json::json!({"to": "boss"}))
+                    .draft("Hi boss, on it."),
+            )
+            .unwrap();
+        let pending = match proposed {
+            Proposed::Pending(r) => r,
+            other => panic!("expected pending, got {other:?}"),
+        };
+        assert_eq!(pending.state, ApprovalState::Pending);
+        assert_eq!(engine.list_approvals("work", true).unwrap().len(), 1);
+
+        // Human edits + approves → it fires.
+        let result = engine
+            .approve("work", &pending.id, Some("Hi boss, handled.".into()))
+            .unwrap();
+        assert!(result.contains("sent via whatsapp.send"));
+        assert!(engine.list_approvals("work", true).unwrap().is_empty());
+
+        // The send was recorded to the git-tracked outbox.
+        let outbox =
+            std::fs::read_to_string(repo.path().join("state").join("outbox.jsonl")).unwrap();
+        assert!(outbox.contains("Hi boss, handled."));
+
+        // Commit serializes durable state to text.
+        engine.commit("work", "test: snapshot").unwrap();
+        assert!(repo.path().join("state").join("tasks.json").exists());
+        assert!(repo.path().join("state").join("approvals.json").exists());
+    }
+}

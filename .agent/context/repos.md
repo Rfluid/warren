@@ -3,7 +3,7 @@ title: Repos
 status: current
 version: 0.1.0
 last_updated: 2026-06-16
-last_verified: 2026-06-16
+last_verified: 2026-06-17
 source_refs:
   - path: Cargo.toml
   - path: docs/architecture.md
@@ -41,9 +41,11 @@ Full picture: `docs/vision.md` + `docs/architecture.md`.
 
 ## Status
 
-Scaffold stage. Crates are documented skeletons — no orchestration logic yet.
-Build order in `docs/roadmap.md`; currently at **Step 0** (verify multi-
-subscription auth).
+Roadmap **Steps 1–4 implemented** (registry + SQLite store git-synced as text,
+scheduler + agent runner, sensor/cursor plumbing, approval queue + actuators +
+git sync), with `warren-ui` as a text dashboard until GPUI is pinned and the
+docker supervisor wired for Step 6. See `docs/roadmap.md` → Status. Step 0 / Q1
+(live multi-subscription auth) is still the open spike.
 
 ## Relationship to wacraft
 
