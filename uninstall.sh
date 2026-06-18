@@ -22,6 +22,12 @@ case "$(uname -s)" in
         pkill -x warren-mcp 2>/dev/null || true
         pkill -x warren-ui 2>/dev/null || true
         rm -f ~/.local/bin/warren ~/.local/bin/warren-mcp ~/.local/bin/warren-ui
+        # Remove the Linux desktop entry + icons written by install.sh.
+        data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+        rm -f "$data_home/applications/warren.desktop"
+        rm -f "$data_home"/icons/hicolor/*/apps/warren.png
+        command -v update-desktop-database >/dev/null 2>&1 \
+            && update-desktop-database "$data_home/applications" >/dev/null 2>&1 || true
         ;;
     MINGW*|MSYS*|CYGWIN*)
         cat >&2 <<'EOF'

@@ -112,6 +112,19 @@ uninstall-windows:
 prepare-release *args:
     bash scripts/prepare-release.sh {{args}}
 
+# Regenerate the Warren app icon set (PNG/ICO/ICNS) from scripts/gen-icons.py.
+# Needs Pillow: `pip install pillow`. Commit the results under
+# crates/warren-ui/assets/icons/.
+gen-icons:
+    python3 scripts/gen-icons.py
+
+# Build native desktop installers (.app/.dmg, .deb/.AppImage, NSIS .exe) that
+# register Warren as a desktop app. Needs cargo-packager:
+# `cargo install cargo-packager --locked`. Output: dist-bundles/.
+# Forwards flags (e.g. `just package --formats deb`).
+package *args:
+    cargo packager --release -p warren-ui --out-dir "{{justfile_directory()}}/dist-bundles" {{args}}
+
 # ── Project docs / framework ───────────────────────────────────────────
 
 # Regenerate the audit task index.

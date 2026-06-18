@@ -101,6 +101,10 @@ jobs:
                       chmod 755 "dist/${ASSET_DIR}/${bin}"
                   done
 
+                  # App icons so install.sh can register a Linux .desktop entry.
+                  mkdir -p "dist/${ASSET_DIR}/icons"
+                  cp crates/warren-ui/assets/icons/icon-*.png "dist/${ASSET_DIR}/icons/"
+
                   # README and LICENSE for context inside the archive (if present).
                   for f in README.md LICENSE; do
                       [ -f "$f" ] && cp "$f" "dist/${ASSET_DIR}/$f"
@@ -157,10 +161,79 @@ jobs:
                       dist/*.sha256
                   if-no-files-found: error
 
+    # Native desktop installers via cargo-packager. These register Warren as a
+    # real desktop app (macOS .app/.dmg, Linux .deb/.AppImage with a .desktop
+    # entry + icons, Windows NSIS installer with a Start Menu shortcut). One
+    # bundle ships all three binaries (warren-ui is the launchable entry).
+    #
+    # Native runners only — no --target, so the before-packaging-command build
+    # and cargo-packager both use target/release. The aarch64-linux GPUI cross
+    # bundle is intentionally skipped (the hard cross-link target).
+    bundle:
+        name: Bundle ${{ matrix.label }}
+        runs-on: ${{ matrix.runner }}
+        continue-on-error: ${{ matrix.experimental }}
+
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - label: linux-x86_64
+                      runner: ubuntu-latest
+                      formats: deb,appimage
+                      experimental: false
+                    - label: macos-aarch64
+                      runner: macos-15
+                      formats: app,dmg
+                      experimental: false
+                    - label: macos-x86_64
+                      runner: macos-15-intel
+                      formats: app,dmg
+                      experimental: false
+                    - label: windows-x86_64
+                      runner: windows-latest
+                      formats: nsis
+                      experimental: false
+
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v6
+
+            - name: Install Rust toolchain
+              uses: dtolnay/rust-toolchain@1.94.0
+
+            - name: Cache cargo artifacts
+              uses: Swatinem/rust-cache@v2
+              with:
+                  key: bundle-${{ matrix.label }}
+
+            - name: Install cargo-packager
+              run: cargo install cargo-packager --locked
+
+            # Builds the workspace (via before-packaging-command in
+            # crates/warren-ui/Cargo.toml) and produces installers for the
+            # host OS. Output collected under dist-bundles/.
+            # --out-dir resolves relative to the crate config, so pass an
+            # absolute path to land bundles at the repo root for the upload glob.
+            - name: Package desktop bundles
+              run: cargo packager --release -p warren-ui --formats ${{ matrix.formats }} --out-dir "${{ github.workspace }}/dist-bundles"
+
+            - name: Upload desktop bundles
+              uses: actions/upload-artifact@v7
+              with:
+                  name: bundle-${{ matrix.label }}
+                  path: |
+                      dist-bundles/*.deb
+                      dist-bundles/*.AppImage
+                      dist-bundles/*.dmg
+                      dist-bundles/*.exe
+                      dist-bundles/*.msi
+                  if-no-files-found: error
+
     publish:
         name: Publish GitHub release
         runs-on: ubuntu-latest
-        needs: build
+        needs: [build, bundle]
 
         steps:
             - name: Download packaged artifacts
@@ -177,3 +250,8 @@ jobs:
                       dist/*.tar.gz
                       dist/*.zip
                       dist/*.sha256
+                      dist/*.deb
+                      dist/*.AppImage
+                      dist/*.dmg
+                      dist/*.exe
+                      dist/*.msi

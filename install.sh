@@ -259,6 +259,62 @@ for companion in warren-mcp warren-ui; do
     fi
 done
 
+# ── Desktop entry ───────────────────────────────────────────────────────────
+#
+# The PATH binaries alone do not appear in a launcher / app search. On Linux we
+# write a freedesktop .desktop entry + hicolor icons so warren-ui shows up in
+# the applications menu. (The .deb / .AppImage bundles do this too; this covers
+# install.sh / `just update`.) macOS Spotlight/Launchpad needs a real .app
+# bundle — use the .dmg (`just package`) there.
+
+register_desktop_entry_linux() {
+    local data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+    local apps_dir="$data_home/applications"
+    local icons_base="$data_home/icons/hicolor"
+    local icon_src=""
+
+    # Icons ship in the repo (source build) and in release archives (icons/).
+    if [ -n "$ROOT" ] && [ -d "$ROOT/crates/warren-ui/assets/icons" ]; then
+        icon_src="$ROOT/crates/warren-ui/assets/icons"
+    elif [ -d "$STAGING_DIR/icons" ]; then
+        icon_src="$STAGING_DIR/icons"
+    fi
+
+    mkdir -p "$apps_dir"
+    if [ -n "$icon_src" ]; then
+        for sz in 256 512 1024; do
+            if [ -f "$icon_src/icon-$sz.png" ]; then
+                mkdir -p "$icons_base/${sz}x${sz}/apps"
+                install -m 644 "$icon_src/icon-$sz.png" "$icons_base/${sz}x${sz}/apps/warren.png"
+            fi
+        done
+    fi
+
+    cat > "$apps_dir/warren.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Warren
+Comment=Local-first agent orchestrator with human-in-the-loop approval gates.
+Exec=$BIN_DIR/warren-ui
+Icon=warren
+Terminal=false
+Categories=Development;
+EOF
+
+    command -v update-desktop-database >/dev/null 2>&1 \
+        && update-desktop-database "$apps_dir" >/dev/null 2>&1 || true
+    command -v gtk-update-icon-cache >/dev/null 2>&1 \
+        && gtk-update-icon-cache -f -t "$icons_base" >/dev/null 2>&1 || true
+    echo "▸ Registered Warren desktop entry ($apps_dir/warren.desktop)"
+}
+
+if [ -f "$BIN_DIR/warren-ui" ]; then
+    case "$OS" in
+        Linux)  register_desktop_entry_linux ;;
+        Darwin) echo "note: for a Launchpad/Spotlight app on macOS, install the .dmg bundle (just package)." ;;
+    esac
+fi
+
 # ── PATH check ────────────────────────────────────────────────────────────────
 
 case ":$PATH:" in
