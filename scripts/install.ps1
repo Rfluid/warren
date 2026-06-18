@@ -15,8 +15,9 @@
     Build a source checkout from a branch with -Branch or $env:WARREN_BRANCH.
     Pin a version with -Version or $env:WARREN_VERSION = 'v1.2.3'.
 
-    Warren is a CLI orchestrator, so this installer simply drops warren.exe
-    into %LOCALAPPDATA%\Programs\Warren -- no tray, autostart shortcuts, or
+    Warren ships three binaries -- warren.exe (CLI), warren-mcp.exe (agent
+    MCP bridge), and warren-ui.exe (GPUI desktop app) -- which this installer
+    drops into %LOCALAPPDATA%\Programs\Warren. No tray, autostart shortcuts, or
     Start Menu entries. Source mode requires the MSVC toolchain that rustup
     pulls in (Visual Studio Build Tools); if `cargo build` fails for a
     missing linker, install them from
@@ -187,7 +188,7 @@ if ($Mode -eq 'source') {
     Write-Host "> Building warren (release)..."
     Push-Location $RepoRoot
     try {
-        cargo build --release -p warren-cli
+        cargo build --release -p warren-cli -p warren-mcp -p warren-ui
         if ($LASTEXITCODE -ne 0) {
             throw "cargo build failed. If the linker is missing, install Visual Studio Build Tools from https://visualstudio.microsoft.com/downloads/ and retry."
         }
@@ -234,14 +235,27 @@ else {
     $CleanupDir = $DlDir
 }
 
-# ---- Install binary ----------------------------------------------------------
+# ---- Install binaries --------------------------------------------------------
 
-# Stop any running instance so we can overwrite the .exe.
-Get-Process warren -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+# Stop any running instance so we can overwrite the .exe files.
+foreach ($proc in @('warren', 'warren-mcp', 'warren-ui')) {
+    Get-Process $proc -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+}
 
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+
+# warren.exe is always present; warren-mcp.exe / warren-ui.exe are bundled by
+# current source builds and release archives, but guarded so installing from an
+# older archive that predates them still succeeds.
 Copy-Item -Force (Join-Path $StageDir 'warren.exe') (Join-Path $InstallDir 'warren.exe')
 Write-Host "> Installed warren.exe to $InstallDir"
+foreach ($bin in @('warren-mcp.exe', 'warren-ui.exe')) {
+    $src = Join-Path $StageDir $bin
+    if (Test-Path $src) {
+        Copy-Item -Force $src (Join-Path $InstallDir $bin)
+        Write-Host "> Installed $bin to $InstallDir"
+    }
+}
 
 # ---- Cleanup -----------------------------------------------------------------
 
@@ -268,4 +282,5 @@ Write-Host "Next steps:"
 Write-Host "  > Verify: warren --version"
 Write-Host "  > Register a workspace: warren workspace add <id> <path>"
 Write-Host "  > Drive the scheduler: warren tick <workspace> (wire it to Task Scheduler for unattended runs)."
+Write-Host "  > Launch the desktop app: warren-ui (GPUI). The agent MCP bridge is warren-mcp."
 Write-Host "  > If Windows SmartScreen blocked the unsigned binary on first run, click 'More info' -> 'Run anyway'."

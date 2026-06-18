@@ -199,7 +199,7 @@ if [ "$INSTALL_MODE" = "source" ]; then
     prepare_source_branch
 
     echo "▸ Building warren (release)…"
-    (cd "$ROOT" && cargo build --release -p warren-cli -p warren-mcp)
+    (cd "$ROOT" && cargo build --release -p warren-cli -p warren-mcp -p warren-ui)
 
     STAGING_DIR="$ROOT/target/release"
 else
@@ -248,12 +248,16 @@ mkdir -p "$BIN_DIR"
 install -m 755 "$STAGING_DIR/warren" "$BIN_DIR/warren"
 echo "▸ Installed warren to $BIN_DIR"
 
-# The warren-mcp server (per-workspace MCP bridge for the agent). Present in
-# source builds; release archives may not bundle it yet — install if present.
-if [ -f "$STAGING_DIR/warren-mcp" ]; then
-    install -m 755 "$STAGING_DIR/warren-mcp" "$BIN_DIR/warren-mcp"
-    echo "▸ Installed warren-mcp to $BIN_DIR"
-fi
+# The companion binaries: warren-mcp (per-workspace MCP bridge for the agent)
+# and warren-ui (GPUI desktop app). Both are bundled by current source builds
+# and release archives; guarded with -f so installing from an older archive
+# that predates them still succeeds.
+for companion in warren-mcp warren-ui; do
+    if [ -f "$STAGING_DIR/$companion" ]; then
+        install -m 755 "$STAGING_DIR/$companion" "$BIN_DIR/$companion"
+        echo "▸ Installed $companion to $BIN_DIR"
+    fi
+done
 
 # ── PATH check ────────────────────────────────────────────────────────────────
 
@@ -274,4 +278,5 @@ echo "Next steps:"
 printf '\n  → %s\n' "Verify: warren --version"
 printf '\n  → %s\n' "Register a workspace: warren workspace add <id> <path>"
 printf '\n  → %s\n' "Drive the scheduler: warren tick <workspace> (wire it to cron / a systemd-timer you own for unattended runs)."
+printf '\n  → %s\n' "Launch the desktop app: warren-ui (GPUI). The agent MCP bridge is warren-mcp."
 printf '\n  → %s\n' "Docs: https://github.com/Rfluid/warren — see docs/product/user-flows.md and AGENTS.md."

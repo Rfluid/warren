@@ -30,10 +30,10 @@ jobs:
             - name: Cache cargo artifacts
               uses: Swatinem/rust-cache@v2
 
-            # NOTE: warren-ui will link GPUI once it is pinned (see the root
-            # Cargo.toml). When that lands, add the GTK / xkbcommon / xcb /
-            # fontconfig -dev packages here, since GPUI's build script needs
-            # them via pkg-config on Linux.
+            # NOTE: warren-ui links GPUI, but the x86_64-linux build needs no
+            # extra system packages on the ubuntu-latest runner. If a future
+            # GPUI bump starts requiring GTK / xkbcommon / xcb / fontconfig
+            # -dev via pkg-config, install them here.
 
             - name: Check formatting
               run: cargo fmt --all --check
@@ -70,7 +70,9 @@ jobs:
             - name: Cache cargo artifacts
               uses: Swatinem/rust-cache@v2
 
-            # NOTE: add Linux GPUI build deps here when warren-ui is wired up.
+            # NOTE: warren-ui (GPUI) builds here as part of the full workspace
+            # with no extra Linux system packages on the runner. Add GPUI
+            # pkg-config -dev deps here only if a future bump requires them.
 
             - name: Run tests
               run: cargo test --workspace --locked

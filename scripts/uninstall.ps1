@@ -26,12 +26,14 @@ try {
 
 $InstallDir = Join-Path $env:LOCALAPPDATA 'Programs\Warren'
 
-# Stop any running instance so the binary isn't locked when we delete it.
-Get-Process warren -ErrorAction SilentlyContinue |
-    Stop-Process -Force -ErrorAction SilentlyContinue
+# Stop any running instance so the binaries aren't locked when we delete them.
+foreach ($proc in @('warren', 'warren-mcp', 'warren-ui')) {
+    Get-Process $proc -ErrorAction SilentlyContinue |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+}
 
 if (Test-Path $InstallDir) {
     Remove-Item -Recurse -Force $InstallDir
 }
 
-Write-Host 'Removed warren binary (workspace data + WARREN_HOME preserved)'
+Write-Host 'Removed warren binaries (workspace data + WARREN_HOME preserved)'

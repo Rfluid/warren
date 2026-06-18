@@ -56,11 +56,15 @@ jobs:
               with:
                   targets: ${{ matrix.target }}
 
-            # The `warren` CLI has no native library dependencies today, so the
-            # aarch64-linux cross build only needs the GCC cross toolchain +
-            # linker config. When warren-ui (GPUI) is added to the release
-            # artifacts, the GTK / xcb / fontconfig -dev packages (and their
-            # :arm64 variants on the cross job) will need to be installed here.
+            # The release ships three binaries: warren (CLI), warren-mcp, and
+            # warren-ui (GPUI desktop). The x86_64-linux GPUI build needs no
+            # extra system packages on the ubuntu-latest runner (proven by the
+            # full-workspace build in quality-and-security.yml). The aarch64
+            # cross build needs the GCC cross toolchain + linker config below;
+            # GPUI's arm64 cross link may additionally want the :arm64 GTK /
+            # xcb / fontconfig -dev variants — that target is marked
+            # experimental, so a cross-link failure here does not fail the
+            # release.
             - name: Install aarch64 cross-compile toolchain
               if: matrix.target == 'aarch64-unknown-linux-gnu'
               run: |
@@ -78,8 +82,8 @@ jobs:
               with:
                   key: ${{ matrix.target }}
 
-            - name: Build release binary
-              run: cargo build --release --locked -p warren-cli --target "${{ matrix.target }}"
+            - name: Build release binaries
+              run: cargo build --release --locked -p warren-cli -p warren-mcp -p warren-ui --target "${{ matrix.target }}"
 
             - name: Package release artifacts (Unix)
               if: ${{ !startsWith(matrix.runner, 'windows') }}
@@ -92,8 +96,10 @@ jobs:
                   ASSET_DIR="warren-${TAG}-${TARGET_TRIPLE}"
 
                   mkdir -p "dist/${ASSET_DIR}"
-                  cp "target/${TARGET_TRIPLE}/release/warren" "dist/${ASSET_DIR}/warren"
-                  chmod 755 "dist/${ASSET_DIR}/warren"
+                  for bin in warren warren-mcp warren-ui; do
+                      cp "target/${TARGET_TRIPLE}/release/${bin}" "dist/${ASSET_DIR}/${bin}"
+                      chmod 755 "dist/${ASSET_DIR}/${bin}"
+                  done
 
                   # README and LICENSE for context inside the archive (if present).
                   for f in README.md LICENSE; do
@@ -122,7 +128,9 @@ jobs:
                   $stageRoot = "dist/$assetDir"
                   New-Item -ItemType Directory -Force -Path $stageRoot | Out-Null
 
-                  Copy-Item "target/$env:TARGET_TRIPLE/release/warren.exe" "$stageRoot/warren.exe"
+                  foreach ($bin in @('warren.exe', 'warren-mcp.exe', 'warren-ui.exe')) {
+                      Copy-Item "target/$env:TARGET_TRIPLE/release/$bin" "$stageRoot/$bin"
+                  }
 
                   if (Test-Path "scripts/install.ps1") {
                       Copy-Item "scripts/install.ps1" "$stageRoot/install.ps1"

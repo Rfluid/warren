@@ -35,8 +35,9 @@ jobs:
               with:
                   languages: ${{ matrix.language }}
 
-            # NOTE: add Linux GPUI build deps here when warren-ui is wired up
-            # (GPUI links GTK / xkbcommon / xcb / fontconfig via pkg-config).
+            # NOTE: warren-ui (GPUI) builds here as part of the full workspace
+            # with no extra Linux system packages on the runner. Add GPUI
+            # pkg-config -dev deps here only if a future bump requires them.
 
             - name: Build project
               run: cargo build --workspace --locked
