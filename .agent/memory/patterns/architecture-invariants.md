@@ -9,9 +9,9 @@ last_verified: 2026-06-17
 discovered: 2026-06-16
 source_task: 2026-06-17-001-align-product-specs-to-user-flows
 source_refs:
-  - path: docs/architecture.md
+  - path: docs/engineering/architecture.md
   - path: .agent/context/conventions.md
-  - path: docs/user-flows.md
+  - path: docs/product/user-flows.md
 owner: "@rfluid"
 confidence: high
 tags: [architecture, safety]

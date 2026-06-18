@@ -11,16 +11,42 @@ tags: [docs, index]
 
 # Warren docs
 
-Start here to understand or resume work on Warren.
+Design and decision records for Warren — the **why** and the **what**. For the
+**how to use it**, see the [user manuals](../manuals/README.md).
+
+## Product
+
+What Warren is and how a human uses it.
 
 | Doc | What it covers |
 |---|---|
-| [vision.md](vision.md) | What Warren is, goals, hard constraints, stack, scope. |
-| [user-flows.md](user-flows.md) | What the human does end to end; trust model, core objects, the 10 flows. |
-| [architecture.md](architecture.md) | Sensor/actuator/brain split, component map, crates, design decisions. |
-| [data-model.md](data-model.md) | SQLite durable + git-synced-as-text, core types, secrets handling. |
-| [roadmap.md](roadmap.md) | Ordered build steps; current status. |
-| [open-questions.md](open-questions.md) | Unresolved decisions, tagged by the step that needs them. |
+| [product/vision.md](product/vision.md) | What Warren is, goals, hard constraints, stack, scope. |
+| [product/user-flows.md](product/user-flows.md) | What the human does end to end; trust model, core objects, the 10 flows (F1–F10). |
+
+## Engineering
+
+How Warren is built.
+
+| Doc | What it covers |
+|---|---|
+| [engineering/architecture.md](engineering/architecture.md) | Sensor/actuator/brain split, component map, crates, design decisions. |
+| [engineering/data-model.md](engineering/data-model.md) | SQLite durable + git-synced-as-text, core types, secrets handling. |
+
+## Planning
+
+Where the build is and what is still undecided.
+
+| Doc | What it covers |
+|---|---|
+| [planning/roadmap.md](planning/roadmap.md) | Ordered build steps; current status. |
+| [planning/open-questions.md](planning/open-questions.md) | Unresolved decisions, tagged by the step that needs them. |
+
+## User manuals
+
+Task- and surface-oriented how-to guides live under [`manuals/`](../manuals/README.md):
+install, quickstart, the `warren` CLI reference per command group, the desktop
+UI, and step-by-step guides (onboarding a workspace, binding sensors, the
+approval workflow, scheduling, sync, the docker bridge).
 
 For the agent working contract (task lifecycle, memory, audit), see the repo
 root [`AGENTS.md`](../AGENTS.md) and `.agent/context/`.

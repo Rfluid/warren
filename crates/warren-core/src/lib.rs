@@ -3,15 +3,16 @@
 //! Ties sensors, the brain, and actuators together while enforcing the approval
 //! gate. The public entrypoint is [`engine::Engine`] — the narrow, serializable
 //! API boundary that every surface (CLI now, GPUI UI / cloud workers later)
-//! talks to (see `docs/architecture.md`, `docs/roadmap.md`).
+//! talks to (see `docs/engineering/architecture.md`, `docs/planning/roadmap.md`).
 //!
 //! The five non-negotiable invariants (`.agent/memory/patterns/architecture-invariants.md`):
 //!   1. Sensors never act ([`sensors`] exposes no actuator).
 //!   2. No actuator fires without passing the queue; outward `*.send` can never
 //!      be `Auto` (enforced in [`approval::decide`]).
 //!   3. SQLite is durable, git-synced as text ([`store`] export/import).
-//!   4. Secrets never enter git (referenced by `CredentialRef`; `credentials/`
-//!      and `.warren/` are gitignored in every scaffolded workspace).
+//!   4. Secrets never enter git (the agent's command owns its login/config dir,
+//!      kept outside the repo; `credentials/` and `.warren/` are gitignored in
+//!      every scaffolded workspace).
 //!   5. Workspace is the isolation boundary ([`registry`]).
 
 pub mod actuators;

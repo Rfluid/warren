@@ -1,12 +1,13 @@
 # Warren — Cargo workspace root.
 # Local-first agent orchestrator with human-in-the-loop approval gates.
-# See docs/architecture.md for the component map.
+# See docs/engineering/architecture.md for the component map.
 [workspace]
 resolver = "2"
 members = [
     "crates/warren-types",   # shared domain types (Workspace, ApprovalRequest, Task, Schedule, ...)
     "crates/warren-core",    # orchestration engine: registry, store, scheduler, approval queue, actuators, agent runner, docker supervisor, git sync, engine API
     "crates/warren-cli",     # `warren` binary — drives the core
+    "crates/warren-mcp",     # `warren-mcp` binary — MCP server exposing the workspace's safe ops to the agent
     "crates/warren-ui",      # GPUI desktop app (reads/writes core via local API)
 ]
 

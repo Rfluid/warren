@@ -34,6 +34,11 @@ run *ARGS:
 dev *ARGS:
     WARREN_HOME="{{home}}" cargo run -q -p warren-cli -- {{ARGS}}
 
+# Run the warren-mcp server for a workspace (stdio JSON-RPC; for debugging).
+# Example: `just mcp work` then type/pipe JSON-RPC lines.
+mcp WORKSPACE:
+    WARREN_WORKSPACE={{WORKSPACE}} cargo run -q -p warren-mcp
+
 # Launch the warren-ui GPUI desktop app (thin client over warren-core).
 ui:
     cargo run -q -p warren-ui
@@ -132,7 +137,7 @@ demo: build
     export WARREN_HOME="$TMP/home"
     WS="$TMP/work"
     run() { echo -e "\n\$ warren $*"; "$BIN" "$@"; }
-    run workspace add work "$WS" --credential work-sub --name "Work"
+    run workspace add work "$WS" --name "Work"
     run sensor add work discord 123456
     run task add work "Triage inbox" --detail "from #general" --source "sensor:discord#123456"
     run queue propose work git.commit --payload '{"message":"feat: warren change"}'

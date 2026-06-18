@@ -1,11 +1,11 @@
-//! Agent runner — spawns a Claude agent for a task/schedule inside a workspace,
-//! with that workspace's isolated credential dir.
+//! Agent runner — spawns the workspace's agent for a task/schedule.
 //!
-//! Roadmap Q1/Q2: distinct Claude subscriptions per workspace need isolated
-//! config dirs. We point the agent at `$WARREN_HOME/credentials/<name>` via
-//! `CLAUDE_CONFIG_DIR`, and run with the workspace folder as cwd so the agent
-//! picks up its `.agent/` contract. The actual agent binary is configurable
-//! (`WARREN_AGENT_CMD`, default `claude`) and invoked headless (`-p`).
+//! The agent's `command` is a full shell command (resolved from the registry),
+//! so it carries its own login/config — e.g. `CLAUDE_CONFIG_DIR=… claude`. We
+//! run it via `sh -c` with the workspace folder as cwd (so the agent picks up
+//! its `.agent/` contract) and append the headless prompt flag. The prompt is
+//! passed through the `WARREN_PROMPT` env var so it needs no shell escaping.
+//! `WARREN_AGENT_CMD` overrides the command entirely (escape hatch for testing).
 
 use std::path::Path;
 use std::process::Command;
@@ -23,24 +23,22 @@ pub struct RunResult {
     pub stderr: String,
 }
 
-/// Run the workspace agent headless with `prompt`. The credential dir is created
-/// if missing so the first run can complete an interactive login out of band.
-pub fn run_agent(cred_dir: &Path, ws: &Workspace, prompt: &str) -> Result<RunResult> {
-    std::fs::create_dir_all(cred_dir)?;
+/// Run the workspace agent headless with `prompt`. `command` is the agent's
+/// launch command (a shell snippet); we invoke `<command> -p "$WARREN_PROMPT"`.
+pub fn run_agent(ws: &Workspace, command: &str, prompt: &str) -> Result<RunResult> {
     let repo = Path::new(&ws.repo_path);
-    let cmd_name = std::env::var("WARREN_AGENT_CMD").unwrap_or_else(|_| "claude".to_string());
+    let command = std::env::var("WARREN_AGENT_CMD").unwrap_or_else(|_| command.to_string());
+    // Append the headless prompt flag; the prompt itself rides in the env so we
+    // never have to shell-escape user content.
+    let line = format!("{command} -p \"$WARREN_PROMPT\"");
 
-    let output = Command::new(&cmd_name)
-        .arg("-p")
-        .arg(prompt)
+    let output = Command::new("sh")
+        .arg("-c")
+        .arg(&line)
         .current_dir(repo)
-        .env("CLAUDE_CONFIG_DIR", cred_dir)
+        .env("WARREN_PROMPT", prompt)
         .output()
-        .map_err(|e| {
-            Error::Invalid(format!(
-                "could not launch agent '{cmd_name}' (set WARREN_AGENT_CMD): {e}"
-            ))
-        })?;
+        .map_err(|e| Error::Invalid(format!("could not launch agent (`{line}`): {e}")))?;
 
     let result = RunResult {
         success: output.status.success(),
@@ -53,7 +51,7 @@ pub fn run_agent(cred_dir: &Path, ws: &Workspace, prompt: &str) -> Result<RunRes
     std::fs::create_dir_all(&dir)?;
     let log = serde_json::json!({
         "ts": now(),
-        "credential": ws.credential_ref.name,
+        "command": command,
         "prompt": prompt,
         "success": result.success,
         "stdout": result.stdout,

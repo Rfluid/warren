@@ -1,14 +1,14 @@
 //! `warren` — the command-line surface over [`warren_core::Engine`].
 //!
-//! Every flow in `docs/user-flows.md` is reachable here (and from the GPUI UI
+//! Every flow in `docs/product/user-flows.md` is reachable here (and from the GPUI UI
 //! later); both talk to the core over the same narrow API boundary. See
-//! `docs/roadmap.md`.
+//! `docs/planning/roadmap.md`.
 
 use anyhow::Result;
 use clap::{Args, Parser, Subcommand};
 use warren_core::approval::{Proposal, Proposed};
 use warren_core::Engine;
-use warren_types::{ScheduleSpec, SensorKind, TaskState};
+use warren_types::{AgentKind, ScheduleSpec, SensorKind, TaskState};
 
 #[derive(Parser)]
 #[command(
@@ -30,6 +30,9 @@ enum Command {
     /// Manage workspaces (isolation boundaries).
     #[command(subcommand)]
     Workspace(WorkspaceCmd),
+    /// Manage agent backends (machine-local, reused across workspaces).
+    #[command(subcommand)]
+    Agent(AgentCmd),
     /// Bind / list sensors (what warren observes).
     #[command(subcommand)]
     Sensor(SensorCmd),
@@ -72,15 +75,40 @@ struct WorkspaceAdd {
     id: String,
     /// Folder to use as the workspace repo.
     path: String,
-    /// Credential/subscription name for this workspace's agent.
+    /// Agent backend id to run (defaults to the registry's default agent).
     #[arg(long)]
-    credential: String,
+    agent: Option<String>,
     /// Human-readable name (defaults to the id).
     #[arg(long)]
     name: Option<String>,
     /// Optional git remote to auto-push to.
     #[arg(long)]
     remote: Option<String>,
+}
+
+#[derive(Subcommand)]
+enum AgentCmd {
+    /// List registered agent backends.
+    List,
+    /// Register a new agent backend.
+    Add {
+        /// Stable id, e.g. "claude-work".
+        id: String,
+        /// Backend kind (only `claudecode` today). Defaults to claudecode.
+        #[arg(long, default_value = "claudecode")]
+        kind: String,
+        /// Human-readable name (defaults to the kind's label).
+        #[arg(long)]
+        name: Option<String>,
+        /// Launch command (defaults to the kind's default, e.g. `claude`).
+        /// Carries its own login/config, e.g. `CLAUDE_CONFIG_DIR=… claude`.
+        #[arg(long)]
+        command: Option<String>,
+    },
+    /// Remove an agent backend (must not be used by a workspace).
+    Remove { id: String },
+    /// Mark an agent as the default for new workspaces.
+    Default { id: String },
 }
 
 #[derive(Subcommand)]
@@ -111,8 +139,19 @@ enum TaskCmd {
         #[arg(long)]
         checkpoint: bool,
     },
-    /// List tasks.
-    List { workspace: String },
+    /// List tasks (newest first, paginated).
+    List {
+        workspace: String,
+        /// Filter by state: open | in_progress | done | dropped.
+        #[arg(long)]
+        state: Option<String>,
+        /// Max rows to return (0 = no limit).
+        #[arg(long, default_value_t = 50)]
+        limit: i64,
+        /// Rows to skip.
+        #[arg(long, default_value_t = 0)]
+        offset: i64,
+    },
     /// Show one task.
     Show { workspace: String, id: String },
     /// Set task state: open | in_progress | done | dropped.
@@ -134,11 +173,17 @@ enum TaskCmd {
 
 #[derive(Subcommand)]
 enum QueueCmd {
-    /// List queued approvals (pending by default).
+    /// List queued approvals (pending by default, newest first, paginated).
     List {
         workspace: String,
         #[arg(long)]
         all: bool,
+        /// Max rows to return (0 = no limit).
+        #[arg(long, default_value_t = 50)]
+        limit: i64,
+        /// Rows to skip.
+        #[arg(long, default_value_t = 0)]
+        offset: i64,
     },
     /// Show one approval request.
     Show { workspace: String, id: String },
@@ -230,6 +275,7 @@ fn main() -> Result<()> {
     let mut eng = engine(&cli)?;
     match cli.cmd {
         Command::Workspace(c) => workspace(&mut eng, c)?,
+        Command::Agent(c) => agent(&mut eng, c)?,
         Command::Sensor(c) => sensor(&mut eng, c)?,
         Command::Task(c) => task(&eng, c)?,
         Command::Queue(c) => queue(&eng, c)?,
@@ -263,7 +309,7 @@ fn workspace(eng: &mut Engine, c: WorkspaceCmd) -> Result<()> {
     match c {
         WorkspaceCmd::Add(a) => {
             let name = a.name.clone().unwrap_or_else(|| a.id.clone());
-            let ws = eng.add_workspace(&a.id, &name, &a.path, &a.credential, a.remote)?;
+            let ws = eng.add_workspace(&a.id, &name, &a.path, a.agent.as_deref(), a.remote)?;
             println!("added workspace '{}' at {}", ws.id, ws.repo_path);
             println!("scaffolded + committed. Bind a sensor with `warren sensor add`.");
         }
@@ -274,10 +320,10 @@ fn workspace(eng: &mut Engine, c: WorkspaceCmd) -> Result<()> {
             }
             for w in list {
                 println!(
-                    "{:<12} {:<20} cred={:<12} sensors={} {}",
+                    "{:<12} {:<20} agent={:<12} sensors={} {}",
                     w.id,
                     w.display_name,
-                    w.credential_ref.name,
+                    w.agent_ref.as_deref().unwrap_or("default"),
                     w.sensors.len(),
                     w.repo_path
                 );
@@ -290,6 +336,51 @@ fn workspace(eng: &mut Engine, c: WorkspaceCmd) -> Result<()> {
         WorkspaceCmd::Remove { id } => {
             eng.remove_workspace(&id)?;
             println!("removed '{id}' from registry (folder left on disk)");
+        }
+    }
+    Ok(())
+}
+
+fn agent(eng: &mut Engine, c: AgentCmd) -> Result<()> {
+    match c {
+        AgentCmd::List => {
+            let agents = eng.list_agents();
+            if agents.is_empty() {
+                println!("no agents");
+            }
+            for a in agents {
+                println!(
+                    "{:<16} {:<14} {}{}",
+                    a.id,
+                    a.display_name,
+                    a.command,
+                    if a.is_default { "  (default)" } else { "" }
+                );
+            }
+        }
+        AgentCmd::Add {
+            id,
+            kind,
+            name,
+            command,
+        } => {
+            let k = AgentKind::parse(&kind)
+                .ok_or_else(|| anyhow::anyhow!("unknown agent kind: {kind}"))?;
+            let a = eng.add_agent(
+                &id,
+                name.as_deref().unwrap_or(""),
+                k,
+                command.as_deref().unwrap_or(""),
+            )?;
+            println!("added agent '{}' → {}", a.id, a.command);
+        }
+        AgentCmd::Remove { id } => {
+            eng.remove_agent(&id)?;
+            println!("removed agent '{id}'");
+        }
+        AgentCmd::Default { id } => {
+            eng.set_default_agent(&id)?;
+            println!("'{id}' is now the default agent");
         }
     }
     Ok(())
@@ -332,12 +423,23 @@ fn task(eng: &Engine, c: TaskCmd) -> Result<()> {
             let t = eng.create_task(&workspace, &title, &detail, &source, !checkpoint)?;
             println!("created task {} — {}", t.id, t.title);
         }
-        TaskCmd::List { workspace } => {
-            let tasks = eng.list_tasks(&workspace)?;
+        TaskCmd::List {
+            workspace,
+            state,
+            limit,
+            offset,
+        } => {
+            let filter = match state.as_deref() {
+                Some(s) => {
+                    Some(TaskState::parse(s).ok_or_else(|| anyhow::anyhow!("bad state: {s}"))?)
+                }
+                None => None,
+            };
+            let (tasks, total) = eng.list_tasks_page(&workspace, filter, limit, offset)?;
             if tasks.is_empty() {
                 println!("no tasks");
             }
-            for t in tasks {
+            for t in &tasks {
                 let trust = if t.auto { "auto" } else { "checkpoint" };
                 println!(
                     "{:<14} {:<12} [{}] {}",
@@ -347,6 +449,7 @@ fn task(eng: &Engine, c: TaskCmd) -> Result<()> {
                     t.title
                 );
             }
+            print_page_footer(tasks.len(), total, offset);
         }
         TaskCmd::Show { workspace, id } => {
             let t = eng.get_task(&workspace, &id)?;
@@ -384,12 +487,17 @@ fn task(eng: &Engine, c: TaskCmd) -> Result<()> {
 
 fn queue(eng: &Engine, c: QueueCmd) -> Result<()> {
     match c {
-        QueueCmd::List { workspace, all } => {
-            let items = eng.list_approvals(&workspace, !all)?;
+        QueueCmd::List {
+            workspace,
+            all,
+            limit,
+            offset,
+        } => {
+            let (items, total) = eng.list_approvals_page(&workspace, !all, limit, offset)?;
             if items.is_empty() {
                 println!("queue empty");
             }
-            for a in items {
+            for a in &items {
                 println!(
                     "{:<14} {:<16} {:<10} {}",
                     a.id,
@@ -398,6 +506,7 @@ fn queue(eng: &Engine, c: QueueCmd) -> Result<()> {
                     a.draft.as_deref().unwrap_or("")
                 );
             }
+            print_page_footer(items.len(), total, offset);
         }
         QueueCmd::Show { workspace, id } => {
             let items = eng.list_approvals(&workspace, false)?;
@@ -542,6 +651,25 @@ fn docker(eng: &Engine, c: DockerCmd) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Print a one-line pagination footer when the page doesn't cover the full set.
+fn print_page_footer(shown: usize, total: i64, offset: i64) {
+    let shown = shown as i64;
+    if shown == 0 {
+        return;
+    }
+    let from = offset + 1;
+    let to = offset + shown;
+    if from > 1 || to < total {
+        let next = offset + shown;
+        let hint = if to < total {
+            format!(" — next: --offset {next}")
+        } else {
+            String::new()
+        };
+        println!("[{from}-{to} of {total}]{hint}");
+    }
 }
 
 fn parse_hhmm(s: &str) -> Result<(u8, u8)> {

@@ -1,0 +1,87 @@
+---
+title: Warren user manuals
+status: current
+version: 0.1.0
+last_updated: 2026-06-17
+last_verified: 2026-06-17
+source_refs:
+  - path: crates/warren-cli/src/main.rs
+  - path: justfile
+owner: "@rfluid"
+tags: [manuals, index]
+---
+
+# Warren manuals
+
+How to **use** Warren — a local-first orchestrator that runs Claude Code agents
+against your chosen communications and repos, keeping you in the loop on
+anything that acts outward.
+
+These manuals are task- and surface-oriented. For the design rationale (the
+*why* and the *what*), see [`docs/`](../docs/README.md).
+
+## Start here
+
+| Manual | What it gives you |
+|---|---|
+| [getting-started/install.md](getting-started/install.md) | Install the `warren` CLI (source or release) and verify it. |
+| [getting-started/quickstart.md](getting-started/quickstart.md) | First workspace → task → gated send → tick, in ~5 minutes. |
+| [concepts.md](concepts.md) | The handful of ideas every other manual assumes (workspace, sensor, task, approval, trust). |
+
+## The three surfaces
+
+Every operation is reachable from the human surfaces; pick whichever fits the
+moment.
+
+- **CLI** (`warren`) — scriptable, the source of truth for what's possible.
+- **Desktop UI** (GPUI) — click-driven panes over the same engine.
+- **Agent** — talk to the workspace agent directly (`warren run`). The agent
+  acts through warren via the [`warren-mcp`](mcp.md) tool surface — scoped to its
+  workspace, able to propose but never approve.
+
+## CLI reference (per command group)
+
+| Manual | Commands |
+|---|---|
+| [cli/workspace.md](cli/workspace.md) | `warren workspace add\|list\|show\|remove` |
+| [cli/agent.md](cli/agent.md) | `warren agent list\|add\|remove\|default` |
+| [cli/sensor.md](cli/sensor.md) | `warren sensor add\|list` |
+| [cli/task.md](cli/task.md) | `warren task add\|list\|show\|state\|trust` |
+| [cli/queue.md](cli/queue.md) | `warren queue list\|show\|propose\|approve\|reject` |
+| [cli/schedule.md](cli/schedule.md) | `warren schedule add\|list\|remove` |
+| [cli/sync.md](cli/sync.md) | `warren sync commit\|push\|pull\|status` |
+| [cli/docker.md](cli/docker.md) | `warren docker up\|down\|restart\|status` |
+| [cli/run-and-tick.md](cli/run-and-tick.md) | `warren run`, `warren tick` |
+
+## Desktop UI
+
+| Manual | What it covers |
+|---|---|
+| [ui/desktop.md](ui/desktop.md) | The GPUI app: switcher sidebar, tabbed panes, status bar. |
+| [ui/text-dashboard.md](ui/text-dashboard.md) | The `--no-default-features` text fallback (no GPU/font stack). |
+
+## Agent surface (MCP)
+
+| Manual | What it covers |
+|---|---|
+| [mcp.md](mcp.md) | `warren-mcp` — the workspace-scoped tool surface the agent drives (read + manage tasks/schedules + propose; never approve). Bootstrapped via `.mcp.json`. |
+
+## Task guides (step by step)
+
+| Guide | Goal |
+|---|---|
+| [guides/onboard-workspace.md](guides/onboard-workspace.md) | Register and scaffold a workspace, pick its agent + remote. |
+| [guides/task-lifecycle.md](guides/task-lifecycle.md) | What a task is, create-vs-run, states, and the tackle gap. |
+| [guides/bind-sensors.md](guides/bind-sensors.md) | Scope exactly what Warren observes. |
+| [guides/approval-workflow.md](guides/approval-workflow.md) | The safety gate: propose → edit draft → approve → wire. |
+| [guides/scheduling.md](guides/scheduling.md) | Recurring agent work + how `tick` fires it. |
+| [guides/sync.md](guides/sync.md) | Git as the sync transport; commit/push/pull, conflicts. |
+| [guides/docker-bridge.md](guides/docker-bridge.md) | Supervise sidecar composes (e.g. the WhatsApp bridge). |
+
+## Status note
+
+Warren is mid-build (roadmap Steps 1–4 done, 5–6 partial — see
+[`docs/planning/roadmap.md`](../docs/planning/roadmap.md)). Where a surface is a
+stub, the manual says so explicitly. Sensors carry cursor plumbing but the real
+Discord/WhatsApp adapters are not wired yet; outward sends land in a local
+git-tracked `state/outbox.jsonl` ("the wire") rather than a live network.

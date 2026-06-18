@@ -4,7 +4,7 @@
 //! behind the default `desktop` feature. It is a *thin client*: it holds no
 //! state or policy, reading and writing everything through
 //! [`warren_core::Engine`] (the same API boundary the CLI uses; see
-//! `docs/architecture.md`).
+//! `docs/engineering/architecture.md`).
 //!
 //! Built with `--no-default-features`, the binary instead renders the
 //! [`text_dashboard`] — the no-GPU fallback over the same core API — so a host

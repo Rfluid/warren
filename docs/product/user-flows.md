@@ -6,8 +6,8 @@ last_updated: 2026-06-17
 last_verified: 2026-06-17
 source_refs:
   - path: crates/warren-types/src/lib.rs
-  - path: docs/vision.md
-  - path: docs/data-model.md
+  - path: docs/product/vision.md
+  - path: docs/engineering/data-model.md
 owner: "@rfluid"
 tags: [docs, user-flows, product]
 ---

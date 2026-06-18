@@ -37,6 +37,9 @@ pub const OUTWARD: u32 = 0xbb9af7;
 /// Text on a filled accent/danger/ok button.
 pub const ON_ACCENT: u32 = 0x16161e;
 
+/// Claude brand color (agent icon tint).
+pub const CLAUDE: u32 = 0xd97757;
+
 /// Color for a task state chip.
 pub fn task_state_color(state: warren_types::TaskState) -> u32 {
     use warren_types::TaskState::*;

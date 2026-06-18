@@ -23,5 +23,5 @@ anyhow.workspace = true
 serde_json.workspace = true
 # GPUI (Zed's GPU UI framework), pinned at the workspace root. Optional so the
 # crate still builds a text fallback where a GPU/display stack is unavailable
-# (`--no-default-features`). See docs/architecture.md (UI = thin client over core).
+# (`--no-default-features`). See docs/engineering/architecture.md (UI = thin client over core).
 gpui = { workspace = true, optional = true }

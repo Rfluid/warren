@@ -1,7 +1,7 @@
 //! Shared domain types for Warren.
 //!
 //! These model the three core concerns kept deliberately separate
-//! (see `docs/architecture.md`):
+//! (see `docs/engineering/architecture.md`):
 //!   - **Sensors** observe communications (pull-only, never act).
 //!   - **Actuators** perform side effects (gated by the approval queue).
 //!   - **Brain** = Claude agents that read sensor output and propose actuator calls.
@@ -9,7 +9,7 @@
 //! Persistence rule: durable state (tasks, approvals, schedules, config) lives
 //! in SQLite and is **git-synced as text** — serialized to diffable files and
 //! the `.db` rebuilt locally on pull. The only ephemeral, rebuildable piece is
-//! the memory recall index. See `docs/data-model.md`.
+//! the memory recall index. See `docs/engineering/data-model.md`.
 
 use serde::{Deserialize, Serialize};
 
@@ -20,17 +20,20 @@ pub type WorkspaceId = String;
 /// trivially diffable as text and need no date library.
 pub type Timestamp = i64;
 
-/// A workspace is the isolation boundary: its own config, credential/subscription,
-/// permitted sensors, approval policy, and git remotes. The agent can only ever
-/// see conversations bound to the workspace it runs in.
+/// A workspace is the isolation boundary: its own config, agent, permitted
+/// sensors, approval policy, and git remotes. The agent can only ever see
+/// conversations bound to the workspace it runs in.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Workspace {
     pub id: WorkspaceId,
     pub display_name: String,
     /// Path to the workspace git repo (the durable store / "git as DB").
     pub repo_path: String,
-    /// Which Claude credential/subscription this workspace authenticates with.
-    pub credential_ref: CredentialRef,
+    /// Which agent backend runs in this workspace. `None` = use the default
+    /// agent from the registry (kept optional so older registries still load).
+    /// The agent's command carries its own login/config (e.g. `CLAUDE_CONFIG_DIR`).
+    #[serde(default)]
+    pub agent_ref: Option<AgentId>,
     /// Sensors permitted for this workspace. Empty = the agent observes nothing.
     pub sensors: Vec<SensorBinding>,
     /// Per-action approval policy.
@@ -40,11 +43,68 @@ pub struct Workspace {
     pub git_remote: Option<String>,
 }
 
-/// Points at a Claude credential. Distinct workspaces may use distinct subscriptions.
+/// Stable identifier for an agent backend (e.g. "claude").
+pub type AgentId = String;
+
+/// The kind of agent backend. Only Claude Code is supported today; the enum
+/// exists so adding more backends later is a non-breaking change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentKind {
+    ClaudeCode,
+}
+
+impl AgentKind {
+    /// All currently-supported kinds (drives the UI picker).
+    pub fn supported() -> &'static [AgentKind] {
+        &[AgentKind::ClaudeCode]
+    }
+
+    /// Parse from the CLI/string form (case-insensitive).
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.to_ascii_lowercase().replace(['-', '_', ' '], "").as_str() {
+            "claudecode" | "claude" => Some(Self::ClaudeCode),
+            _ => None,
+        }
+    }
+
+    /// Human-readable label.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "Claude Code",
+        }
+    }
+
+    /// Default launch command for this backend.
+    pub fn default_command(&self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "claude",
+        }
+    }
+
+    /// Asset path of this backend's icon (resolved by the UI's asset source).
+    pub fn icon(&self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "icons/claude.svg",
+        }
+    }
+}
+
+/// A runnable agent backend: which tool to launch and how. Agents are machine-
+/// local (live in the registry, not a workspace) and reusable across workspaces.
+/// The login/subscription stays on the workspace ([`CredentialRef`]); an agent
+/// decides *which* binary runs and *how* it is invoked — including its own
+/// login/config (e.g. via a `CLAUDE_CONFIG_DIR=… claude` command).
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CredentialRef {
-    /// Opaque handle resolved by warren-core to an isolated credential/config dir.
-    pub name: String,
+pub struct Agent {
+    pub id: AgentId,
+    pub display_name: String,
+    pub kind: AgentKind,
+    /// Launch command (e.g. `claude`, or a custom wrapper/path).
+    pub command: String,
+    /// Whether this is the default agent for new workspaces.
+    #[serde(default)]
+    pub is_default: bool,
 }
 
 /// Binds a sensor adapter to a workspace, scoping exactly what it may observe.
@@ -98,7 +158,7 @@ pub struct SensorCursor {
 
 /// Decides what happens when the brain wants to fire an actuator.
 ///
-/// Trust is **two-class**, not a single global default (see `docs/user-flows.md`):
+/// Trust is **two-class**, not a single global default (see `docs/product/user-flows.md`):
 ///   - **Outward comms** (e.g. `whatsapp.send`, `discord.send`) — always
 ///     `RequireHuman`. Warren drafts, the human edits and approves, then warren
 ///     sends on the wire. This cannot be relaxed to silent send (safety invariant).

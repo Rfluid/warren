@@ -13,7 +13,8 @@
 
 use warren_core::Engine;
 use warren_types::{
-    ApprovalRequest, Schedule, ScheduleSpec, SensorBinding, SensorKind, Task, TaskState, Workspace,
+    Agent, AgentKind, ApprovalRequest, Schedule, ScheduleSpec, SensorBinding, SensorKind, Task,
+    TaskState, Workspace,
 };
 
 /// Which main pane is showing.
@@ -24,15 +25,17 @@ pub enum Pane {
     Schedules,
     Sensors,
     Health,
+    Agents,
 }
 
 impl Pane {
-    pub const ALL: [Pane; 5] = [
+    pub const ALL: [Pane; 6] = [
         Pane::Approvals,
         Pane::Tasks,
         Pane::Schedules,
         Pane::Sensors,
         Pane::Health,
+        Pane::Agents,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -41,6 +44,7 @@ impl Pane {
             Pane::Schedules => "Schedules",
             Pane::Sensors => "Sensors",
             Pane::Health => "Sync & Health",
+            Pane::Agents => "Agents",
         }
     }
 }
@@ -70,6 +74,15 @@ pub struct AppState {
     pub selected: Option<String>,
     pub pane: Pane,
 
+    /// All registered agent backends.
+    pub agents: Vec<Agent>,
+    /// Agent id chosen in the add-workspace form (defaults to the default agent).
+    pub ws_form_agent: Option<String>,
+    /// Whether the add-agent form is open.
+    pub agent_form_open: bool,
+    /// Agent kind chosen in the add-agent form.
+    pub agent_form_kind: AgentKind,
+
     // Snapshot of the selected workspace (reloaded on every action).
     pub approvals: Vec<ApprovalRequest>,
     pub show_all_approvals: bool,
@@ -92,6 +105,14 @@ pub struct AppState {
     pub status: String,
     /// Whether `status` is an error (renders in the danger color).
     pub status_is_error: bool,
+
+    // Sidebar layout (workspace switcher).
+    /// Collapsed to a thin strip when true.
+    pub sidebar_collapsed: bool,
+    /// Width in px when expanded (drag-resizable).
+    pub sidebar_width: f32,
+    /// True while the user is dragging the resize handle.
+    pub sidebar_resizing: bool,
 }
 
 impl AppState {
@@ -99,11 +120,21 @@ impl AppState {
         let engine = Engine::open_default()?;
         let workspaces = engine.list_workspaces().to_vec();
         let selected = workspaces.first().map(|w| w.id.clone());
+        let agents = engine.list_agents().to_vec();
+        let ws_form_agent = agents
+            .iter()
+            .find(|a| a.is_default)
+            .or_else(|| agents.first())
+            .map(|a| a.id.clone());
         let mut s = AppState {
             engine,
             workspaces,
             selected,
             pane: Pane::Approvals,
+            agents,
+            ws_form_agent,
+            agent_form_open: false,
+            agent_form_kind: AgentKind::ClaudeCode,
             approvals: Vec::new(),
             show_all_approvals: false,
             tasks: Vec::new(),
@@ -119,6 +150,9 @@ impl AppState {
             editing_draft_id: None,
             status: "Ready.".into(),
             status_is_error: false,
+            sidebar_collapsed: false,
+            sidebar_width: Self::SIDEBAR_DEFAULT_WIDTH,
+            sidebar_resizing: false,
         };
         s.reload();
         Ok(s)
@@ -149,10 +183,51 @@ impl AppState {
         self.pane = pane;
     }
 
+    // ---- sidebar layout -------------------------------------------------
+
+    pub const SIDEBAR_MIN_WIDTH: f32 = 180.0;
+    pub const SIDEBAR_MAX_WIDTH: f32 = 520.0;
+    pub const SIDEBAR_DEFAULT_WIDTH: f32 = 248.0;
+
+    /// Collapse/expand the workspace sidebar.
+    pub fn toggle_sidebar(&mut self) {
+        self.sidebar_collapsed = !self.sidebar_collapsed;
+    }
+
+    /// Begin a drag-resize of the sidebar.
+    pub fn begin_sidebar_resize(&mut self) {
+        self.sidebar_resizing = true;
+    }
+
+    /// End a drag-resize of the sidebar.
+    pub fn end_sidebar_resize(&mut self) {
+        self.sidebar_resizing = false;
+    }
+
+    /// Set the sidebar width from a drag position (clamped to sane bounds).
+    pub fn set_sidebar_width(&mut self, width: f32) {
+        self.sidebar_width = width.clamp(Self::SIDEBAR_MIN_WIDTH, Self::SIDEBAR_MAX_WIDTH);
+    }
+
     /// Reload the registry list and the selected workspace's snapshot from the
     /// engine. Cheap (SQLite reads) and always reflects on-disk truth.
     pub fn reload(&mut self) {
         self.workspaces = self.engine.list_workspaces().to_vec();
+        self.agents = self.engine.list_agents().to_vec();
+        // Keep the workspace-form agent selection valid / defaulted.
+        let valid = self
+            .ws_form_agent
+            .as_ref()
+            .map(|id| self.agents.iter().any(|a| &a.id == id))
+            .unwrap_or(false);
+        if !valid {
+            self.ws_form_agent = self
+                .agents
+                .iter()
+                .find(|a| a.is_default)
+                .or_else(|| self.agents.first())
+                .map(|a| a.id.clone());
+        }
         if self
             .selected
             .as_ref()
@@ -175,7 +250,10 @@ impl AppState {
         self.tasks = self.engine.list_tasks(&id).unwrap_or_default();
         self.tasks.sort_by(|a, b| b.created_at.cmp(&a.created_at)); // newest first
         self.schedules = self.engine.list_schedules(&id).unwrap_or_default();
-        self.sensors = self.current().map(|w| w.sensors.clone()).unwrap_or_default();
+        self.sensors = self
+            .current()
+            .map(|w| w.sensors.clone())
+            .unwrap_or_default();
     }
 
     pub fn note(&mut self, msg: impl Into<String>) {
@@ -366,7 +444,11 @@ impl AppState {
         let scope_key = scope_key.trim().to_string();
         self.act(move |eng| {
             let label = kind.as_str(); // &'static str — read before `kind` is moved
-            eng.bind_sensor(&ws, kind, serde_json::json!({ "scope_key": scope_key.clone() }))?;
+            eng.bind_sensor(
+                &ws,
+                kind,
+                serde_json::json!({ "scope_key": scope_key.clone() }),
+            )?;
             Ok(format!("Bound {label} sensor scoped to '{scope_key}'"))
         });
         self.sensor_form_open = false;
@@ -458,20 +540,12 @@ impl AppState {
 
     // ---- workspaces (F1) ------------------------------------------------
 
-    pub fn add_workspace(
-        &mut self,
-        id: String,
-        path: String,
-        credential: String,
-        name: String,
-        remote: String,
-    ) {
-        if id.trim().is_empty() || path.trim().is_empty() || credential.trim().is_empty() {
-            return self.fail("workspace id, path, and credential are required");
+    pub fn add_workspace(&mut self, id: String, path: String, name: String, remote: String) {
+        if id.trim().is_empty() || path.trim().is_empty() {
+            return self.fail("workspace id and path are required");
         }
         let id = id.trim().to_string();
         let path = path.trim().to_string();
-        let credential = credential.trim().to_string();
         let name = if name.trim().is_empty() {
             id.clone()
         } else {
@@ -481,9 +555,10 @@ impl AppState {
             let r = remote.trim();
             (!r.is_empty()).then(|| r.to_string())
         };
+        let agent = self.ws_form_agent.clone();
         let new_id = id.clone();
         self.act(move |eng| {
-            let w = eng.add_workspace(&id, &name, &path, &credential, remote)?;
+            let w = eng.add_workspace(&id, &name, &path, agent.as_deref(), remote)?;
             Ok(format!("Added workspace '{}' at {}", w.id, w.repo_path))
         });
         if !self.status_is_error {
@@ -496,8 +571,51 @@ impl AppState {
     pub fn remove_workspace(&mut self, id: String) {
         self.act(move |eng| {
             eng.remove_workspace(&id)?;
-            Ok(format!("Removed '{id}' from registry (folder left on disk)"))
+            Ok(format!(
+                "Removed '{id}' from registry (folder left on disk)"
+            ))
         });
+    }
+
+    // ---- agents ---------------------------------------------------------
+
+    /// Register a new agent backend. `command` empty → the kind's default.
+    pub fn add_agent(&mut self, id: String, name: String, command: String) {
+        if id.trim().is_empty() {
+            return self.fail("agent id is required");
+        }
+        let id = id.trim().to_string();
+        let name = name.trim().to_string();
+        let command = command.trim().to_string();
+        let kind = self.agent_form_kind;
+        self.act(move |eng| {
+            let a = eng.add_agent(&id, &name, kind, &command)?;
+            Ok(format!("Added agent '{}' ({})", a.id, a.command))
+        });
+        if !self.status_is_error {
+            self.agent_form_open = false;
+            self.reload();
+        }
+    }
+
+    pub fn remove_agent(&mut self, id: String) {
+        self.act(move |eng| {
+            eng.remove_agent(&id)?;
+            Ok(format!("Removed agent '{id}'"))
+        });
+        if !self.status_is_error {
+            self.reload();
+        }
+    }
+
+    pub fn set_default_agent(&mut self, id: String) {
+        self.act(move |eng| {
+            eng.set_default_agent(&id)?;
+            Ok(format!("'{id}' is now the default agent"))
+        });
+        if !self.status_is_error {
+            self.reload();
+        }
     }
 
     /// Run an ad-hoc agent prompt (F6) — the agent box on the Tasks pane.

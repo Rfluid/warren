@@ -6,7 +6,7 @@ last_updated: 2026-06-17
 last_verified: 2026-06-17
 source_refs:
   - path: Cargo.toml
-  - path: docs/user-flows.md
+  - path: docs/product/user-flows.md
 owner: "@rfluid"
 tags: [context, conventions]
 ---
@@ -17,7 +17,8 @@ tags: [context, conventions]
 
 - **Rust**, edition 2021, single Cargo workspace. Shared deps pinned in
   `[workspace.dependencies]` and inherited via `dep.workspace = true`.
-- Crate naming: `warren-*`. Binaries: `warren` (cli), `warren-ui`.
+- Crate naming: `warren-*`. Binaries: `warren` (cli), `warren-mcp` (agent MCP
+  server), `warren-ui`.
 - `rustfmt` defaults; `clippy` clean before commit.
 
 ## Architecture invariants (do not violate)
@@ -26,7 +27,7 @@ tags: [context, conventions]
 2. **No actuator fires without passing the approval queue.** Trust is
    two-class: outward comms always `RequireHuman` (draft → human edit →
    approve → send on wire; never silent); internal work `Auto` by default,
-   toggled per task. See `docs/user-flows.md`.
+   toggled per task. See `docs/product/user-flows.md`.
 3. **SQLite is the durable store, git-synced as text.** Durable tables are
    serialized to diffable files and committed; the `.db` rebuilds on pull. Only
    the memory recall index is ephemeral. (Replaces the old git-durable /
@@ -34,6 +35,34 @@ tags: [context, conventions]
 4. **Secrets never enter git.** Reference credentials by `CredentialRef.name`.
 5. **Workspace is the isolation boundary.** Per-workspace config, sensors,
    policy, credential/subscription, git remotes.
+
+## Surface parity (do not skip)
+
+`warren-core`'s `Engine` is the single source of truth; three surfaces consume
+it: **CLI** (`warren`), **UI** (`warren-ui`), **MCP** (`warren-mcp`, the agent).
+
+When you add or change functionality on ANY surface, you MUST evaluate the other
+two for applicability before the task is done. Functionality is meant to be
+consistent across surfaces — a feature reachable from the UI should be reachable
+from the CLI and (where appropriate) the MCP, and vice-versa.
+
+Checklist for a new/changed operation:
+
+1. **Add it to the `Engine`** first (the API boundary), not to a surface.
+2. **CLI** — expose it as a command/flag (`crates/warren-cli`). The CLI is the
+   reference surface: it should always reach 100% of engine ops.
+3. **UI** — expose it in the relevant pane (`crates/warren-ui`) unless it is
+   inherently non-graphical.
+4. **MCP** — expose it as a tool (`crates/warren-mcp`) **unless** safety forbids
+   it. The agent may read and *propose*, but NEVER approve/reject or otherwise
+   bypass the human gate (invariant 2). Cross-workspace access is also barred.
+5. **Any deliberate omission must be justified in code comments + docs** (e.g.
+   "MCP omits `queue.approve` because the agent must not self-approve"). Silent
+   gaps are bugs; documented gaps are decisions.
+
+Reviewing a change that touches one surface? Check the others were considered.
+Same rule applies to pagination, filters, and error semantics — keep them
+consistent across surfaces.
 
 ## Commit messages
 

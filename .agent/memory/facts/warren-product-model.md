@@ -9,7 +9,7 @@ last_verified: 2026-06-17
 discovered: 2026-06-17
 source_task: 2026-06-17-001-align-product-specs-to-user-flows
 source_refs:
-  - path: docs/user-flows.md
+  - path: docs/product/user-flows.md
   - path: crates/warren-types/src/lib.rs
 owner: "@rfluid"
 confidence: high
@@ -20,7 +20,7 @@ supersedes: ~
 # Warren's pinned product model (two-class trust, task list, git-as-sync)
 
 ## What
-The product source of truth is `docs/user-flows.md`. Load-bearing decisions:
+The product source of truth is `docs/product/user-flows.md`. Load-bearing decisions:
 - **Two-class trust** — *outward comms* (whatsapp/discord send) always
   `RequireHuman`: brain drafts → human edits exact text → approve → warren sends
   on the wire (never silent). *Internal work* (repo/file/task/memory) is `Auto`

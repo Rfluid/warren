@@ -21,10 +21,11 @@ This repo uses a multi-agent framework with persistent memory, audit trails, and
 
 ## Read first (resume a session from here)
 
-1. `docs/README.md` → `docs/vision.md`, `docs/architecture.md` — what Warren is and how it's shaped.
-2. `docs/roadmap.md` — ordered build steps + current status.
-3. `docs/open-questions.md` — unresolved decisions.
+1. `docs/README.md` → `docs/product/vision.md`, `docs/engineering/architecture.md` — what Warren is and how it's shaped.
+2. `docs/planning/roadmap.md` — ordered build steps + current status.
+3. `docs/planning/open-questions.md` — unresolved decisions.
 4. `.agent/context/repos.md`, `.agent/context/conventions.md` — layout + invariants.
+5. `manuals/README.md` — how to *use* Warren (CLI/UI/task guides).
 
 ## Layout
 

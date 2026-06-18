@@ -1,7 +1,7 @@
 //! Per-workspace durable store.
 //!
 //! Working store is SQLite at `<repo>/.warren/state.db` (gitignored). Durable
-//! state is **git-synced as text** (D1=b, see `docs/data-model.md`): every commit
+//! state is **git-synced as text** (D1=b, see `docs/engineering/data-model.md`): every commit
 //! exports the durable tables to diffable JSON under `<repo>/state/` and those
 //! files are what git tracks. On a fresh checkout / pull the `.db` is rebuilt by
 //! [`WorkspaceStore::import_text`]. The DB itself never enters git.
@@ -146,6 +146,55 @@ impl WorkspaceStore {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// Paginated task list, newest first, optionally filtered by state.
+    /// `limit <= 0` means "no limit". Used by the CLI/MCP for bounded reads.
+    pub fn list_tasks_page(
+        &self,
+        state: Option<TaskState>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<Task>> {
+        let ws = self.workspace.clone();
+        let lim = if limit <= 0 { -1 } else { limit };
+        let off = offset.max(0);
+        let rows = match state {
+            Some(s) => {
+                let mut stmt = self.conn.prepare(
+                    "SELECT * FROM tasks WHERE state=?1 ORDER BY created_at DESC LIMIT ?2 OFFSET ?3",
+                )?;
+                let v = stmt
+                    .query_map(params![state_str(s), lim, off], |r| Ok(row_to_task(r, &ws)))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                v
+            }
+            None => {
+                let mut stmt = self
+                    .conn
+                    .prepare("SELECT * FROM tasks ORDER BY created_at DESC LIMIT ?1 OFFSET ?2")?;
+                let v = stmt
+                    .query_map(params![lim, off], |r| Ok(row_to_task(r, &ws)))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                v
+            }
+        };
+        Ok(rows)
+    }
+
+    /// Total task count, optionally filtered by state (for pagination headers).
+    pub fn count_tasks(&self, state: Option<TaskState>) -> Result<i64> {
+        let n = match state {
+            Some(s) => self.conn.query_row(
+                "SELECT COUNT(*) FROM tasks WHERE state=?1",
+                params![state_str(s)],
+                |r| r.get(0),
+            )?,
+            None => self
+                .conn
+                .query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get(0))?,
+        };
+        Ok(n)
+    }
+
     // ---- approvals ------------------------------------------------------
 
     pub fn upsert_approval(&self, a: &ApprovalRequest) -> Result<()> {
@@ -190,6 +239,36 @@ impl WorkspaceStore {
         let mut stmt = self.conn.prepare(sql)?;
         let rows = stmt.query_map([], |r| row_to_approval(r, &ws))?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Paginated approval list, newest first. `limit <= 0` means "no limit".
+    pub fn list_approvals_page(
+        &self,
+        only_pending: bool,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<ApprovalRequest>> {
+        let ws = self.workspace.clone();
+        let lim = if limit <= 0 { -1 } else { limit };
+        let off = offset.max(0);
+        let sql = if only_pending {
+            "SELECT * FROM approvals WHERE state='pending' ORDER BY created_at DESC LIMIT ?1 OFFSET ?2"
+        } else {
+            "SELECT * FROM approvals ORDER BY created_at DESC LIMIT ?1 OFFSET ?2"
+        };
+        let mut stmt = self.conn.prepare(sql)?;
+        let rows = stmt.query_map(params![lim, off], |r| row_to_approval(r, &ws))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Total approval count (pending-only or all), for pagination headers.
+    pub fn count_approvals(&self, only_pending: bool) -> Result<i64> {
+        let sql = if only_pending {
+            "SELECT COUNT(*) FROM approvals WHERE state='pending'"
+        } else {
+            "SELECT COUNT(*) FROM approvals"
+        };
+        Ok(self.conn.query_row(sql, [], |r| r.get(0))?)
     }
 
     // ---- schedules ------------------------------------------------------

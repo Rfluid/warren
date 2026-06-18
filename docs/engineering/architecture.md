@@ -8,7 +8,8 @@ source_refs:
   - path: Cargo.toml
   - path: crates/warren-types/src/lib.rs
   - path: crates/warren-core/src/lib.rs
-  - path: docs/user-flows.md
+  - path: crates/warren-mcp/src/main.rs
+  - path: docs/product/user-flows.md
 owner: "@rfluid"
 tags: [docs, architecture]
 ---
@@ -56,7 +57,14 @@ still cannot send anything that hasn't passed the human gate.
 
   warren-ui (GPUI)  ──── local API ────  warren-core
   warren-cli        ──── local API ────  warren-core
+  warren-mcp        ──── local API ────  warren-core   (the agent's surface)
 ```
+
+The **agent** reaches warren through `warren-mcp` — a per-workspace MCP server
+(stdio JSON-RPC) wired by each workspace's `.mcp.json`. It exposes reads + task/
+schedule management + actuator *propose*, but deliberately **no approve/reject**:
+an agent that could approve its own outward send would collapse the gate. So the
+brain proposes; the human (via UI/CLI) is the only one who can approve.
 
 ## Crates (Cargo workspace)
 
@@ -64,7 +72,8 @@ still cannot send anything that hasn't passed the human gate.
 |---|---|
 | `warren-types` | Shared domain types: `Workspace`, `SensorBinding`, `ApprovalPolicy`, `ApprovalRequest`, `Task`. |
 | `warren-core` | Orchestration engine. Modules: `registry`, `scheduler`, `approval`, `runner`, `docker`, `api`. |
-| `warren-cli` | `warren` binary. Drives the core. Argument parsing via **clap** (derive). |
+| `warren-cli` | `warren` binary. Drives the core. Argument parsing via **clap** (derive). Full parity with the UI (workspaces, agents, sensors, tasks, queue, schedules, sync, docker, run/tick); list commands paginate (`--limit`/`--offset`). |
+| `warren-mcp` | `warren-mcp` binary. Per-workspace MCP server (stdio JSON-RPC) — the agent's tool surface. Reads + task/schedule management + actuator *propose*; never approve/reject. |
 | `warren-ui` | Desktop app built with **GPUI** (Zed's UI framework). Reads/writes core via the local API. |
 
 `warren-core` modules are now real: `registry`, `store` (SQLite + text export),

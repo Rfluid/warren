@@ -16,19 +16,17 @@ pub fn run() -> Result<()> {
 
     let workspaces = eng.list_workspaces();
     if workspaces.is_empty() {
-        println!(
-            "No workspaces yet. Add one: `warren workspace add <id> <path> --credential <name>`"
-        );
+        println!("No workspaces yet. Add one: `warren workspace add <id> <path> [--agent <id>]`");
         return Ok(());
     }
 
     println!("WORKSPACES");
     for w in workspaces {
         println!(
-            "  • {} ({})  cred={}  sensors={}",
+            "  • {} ({})  agent={}  sensors={}",
             w.id,
             w.display_name,
-            w.credential_ref.name,
+            w.agent_ref.as_deref().unwrap_or("default"),
             w.sensors.len()
         );
     }

@@ -17,9 +17,10 @@ set -euo pipefail
 
 case "$(uname -s)" in
     Linux|Darwin)
-        # Stop any running scheduler/agent process, then remove the binary.
+        # Stop any running scheduler/agent process, then remove the binaries.
         pkill -x warren 2>/dev/null || true
-        rm -f ~/.local/bin/warren
+        pkill -x warren-mcp 2>/dev/null || true
+        rm -f ~/.local/bin/warren ~/.local/bin/warren-mcp
         ;;
     MINGW*|MSYS*|CYGWIN*)
         cat >&2 <<'EOF'
@@ -31,9 +32,9 @@ EOF
         exit 1
         ;;
     *)
-        echo "warning: unknown OS, removing binary only" >&2
-        rm -f ~/.local/bin/warren
+        echo "warning: unknown OS, removing binaries only" >&2
+        rm -f ~/.local/bin/warren ~/.local/bin/warren-mcp
         ;;
 esac
 
-echo "✔ Removed warren binary (workspace data + WARREN_HOME preserved)"
+echo "✔ Removed warren binaries (workspace data + WARREN_HOME preserved)"

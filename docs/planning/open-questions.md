@@ -5,7 +5,7 @@ version: 0.1.0
 last_updated: 2026-06-17
 last_verified: 2026-06-17
 source_refs:
-  - path: docs/user-flows.md
+  - path: docs/product/user-flows.md
 owner: "@rfluid"
 tags: [docs, open-questions]
 ---

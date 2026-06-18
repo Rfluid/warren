@@ -6,7 +6,7 @@ last_updated: 2026-06-17
 last_verified: 2026-06-17
 source_refs:
   - path: crates/warren-types/src/lib.rs
-  - path: docs/user-flows.md
+  - path: docs/product/user-flows.md
 owner: "@rfluid"
 tags: [docs, data]
 ---

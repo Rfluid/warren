@@ -44,11 +44,35 @@ impl Engine {
         id: &str,
         display_name: &str,
         repo_path: &str,
-        credential: &str,
+        agent_ref: Option<&str>,
         git_remote: Option<String>,
     ) -> Result<Workspace> {
         self.registry
-            .add(id, display_name, repo_path, credential, git_remote)
+            .add(id, display_name, repo_path, agent_ref, git_remote)
+    }
+
+    // ---- agents ---------------------------------------------------------
+
+    pub fn list_agents(&self) -> &[warren_types::Agent] {
+        self.registry.list_agents()
+    }
+
+    pub fn add_agent(
+        &mut self,
+        id: &str,
+        display_name: &str,
+        kind: warren_types::AgentKind,
+        command: &str,
+    ) -> Result<warren_types::Agent> {
+        self.registry.add_agent(id, display_name, kind, command)
+    }
+
+    pub fn remove_agent(&mut self, id: &str) -> Result<()> {
+        self.registry.remove_agent(id)
+    }
+
+    pub fn set_default_agent(&mut self, id: &str) -> Result<()> {
+        self.registry.set_default_agent(id)
     }
 
     pub fn list_workspaces(&self) -> &[Workspace] {
@@ -102,6 +126,22 @@ impl Engine {
             .ok_or_else(|| Error::TaskNotFound(id.to_string()))
     }
 
+    /// Paginated task list (newest first), optionally filtered by state.
+    /// Returns `(page, total)`; `limit <= 0` means no limit.
+    pub fn list_tasks_page(
+        &self,
+        ws: &str,
+        state: Option<TaskState>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<Task>, i64)> {
+        let store = self.store(ws)?;
+        Ok((
+            store.list_tasks_page(state, limit, offset)?,
+            store.count_tasks(state)?,
+        ))
+    }
+
     pub fn set_task_state(&self, ws: &str, id: &str, state: TaskState) -> Result<Task> {
         let store = self.store(ws)?;
         let mut t = store
@@ -148,6 +188,28 @@ impl Engine {
         self.store(ws)?.list_approvals(only_pending)
     }
 
+    /// Paginated approval list (newest first). Returns `(page, total)`;
+    /// `limit <= 0` means no limit.
+    pub fn list_approvals_page(
+        &self,
+        ws: &str,
+        only_pending: bool,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<warren_types::ApprovalRequest>, i64)> {
+        let store = self.store(ws)?;
+        Ok((
+            store.list_approvals_page(only_pending, limit, offset)?,
+            store.count_approvals(only_pending)?,
+        ))
+    }
+
+    pub fn get_approval(&self, ws: &str, id: &str) -> Result<warren_types::ApprovalRequest> {
+        self.store(ws)?
+            .get_approval(id)?
+            .ok_or_else(|| Error::Invalid(format!("approval not found: {id}")))
+    }
+
     pub fn approve(&self, ws: &str, id: &str, edited_draft: Option<String>) -> Result<String> {
         let workspace = self.registry.get(ws)?.clone();
         let store = self.store(ws)?;
@@ -189,11 +251,11 @@ impl Engine {
     /// `(schedule, run result)` per fired entry.
     pub fn tick(&self, ws: &str) -> Result<Vec<(Schedule, RunResult)>> {
         let workspace = self.registry.get(ws)?.clone();
-        let cred = self.registry.credential_dir(&workspace);
+        let command = self.registry.agent_command(&workspace);
         let store = self.store(ws)?;
         let mut fired = Vec::new();
         for mut s in scheduler::due(&store, None)? {
-            let result = runner::run_agent(&cred, &workspace, &s.command)?;
+            let result = runner::run_agent(&workspace, &command, &s.command)?;
             s.last_run = Some(now());
             store.upsert_schedule(&s)?;
             fired.push((s, result));
@@ -206,8 +268,8 @@ impl Engine {
     /// Run the workspace agent once with an ad-hoc prompt.
     pub fn run(&self, ws: &str, prompt: &str) -> Result<RunResult> {
         let workspace = self.registry.get(ws)?.clone();
-        let cred = self.registry.credential_dir(&workspace);
-        runner::run_agent(&cred, &workspace, prompt)
+        let command = self.registry.agent_command(&workspace);
+        runner::run_agent(&workspace, &command, prompt)
     }
 
     // ---- sync (F8) ------------------------------------------------------
@@ -270,13 +332,7 @@ mod tests {
 
         let mut engine = Engine::open(home.path()).unwrap();
         engine
-            .add_workspace(
-                "work",
-                "Work",
-                repo.path().to_str().unwrap(),
-                "work-sub",
-                None,
-            )
+            .add_workspace("work", "Work", repo.path().to_str().unwrap(), None, None)
             .unwrap();
 
         // Internal work auto-fires (creates a task via actuator).

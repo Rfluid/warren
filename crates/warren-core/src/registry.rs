@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use warren_types::{ApprovalPolicy, CredentialRef, SensorBinding, Workspace};
+use warren_types::{Agent, AgentKind, ApprovalPolicy, SensorBinding, Workspace};
 
 use crate::error::{Error, Result};
 use crate::store::WorkspaceStore;
@@ -16,6 +16,8 @@ use crate::store::WorkspaceStore;
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct RegistryFile {
     workspaces: Vec<Workspace>,
+    #[serde(default)]
+    agents: Vec<Agent>,
 }
 
 /// The machine-local registry of workspaces.
@@ -46,7 +48,19 @@ impl Registry {
         } else {
             RegistryFile::default()
         };
-        Ok(Registry { home, file })
+        let mut reg = Registry { home, file };
+        // Seed a default Claude Code agent so a fresh install runs out of the box.
+        if reg.file.agents.is_empty() {
+            reg.file.agents.push(Agent {
+                id: "claude".into(),
+                display_name: "Claude Code".into(),
+                kind: AgentKind::ClaudeCode,
+                command: AgentKind::ClaudeCode.default_command().into(),
+                is_default: true,
+            });
+            reg.save()?;
+        }
+        Ok(reg)
     }
 
     pub fn home(&self) -> &Path {
@@ -88,7 +102,7 @@ impl Registry {
         id: &str,
         display_name: &str,
         repo_path: impl AsRef<Path>,
-        credential: &str,
+        agent_ref: Option<&str>,
         git_remote: Option<String>,
     ) -> Result<Workspace> {
         if id.is_empty() {
@@ -97,14 +111,22 @@ impl Registry {
         if self.file.workspaces.iter().any(|w| w.id == id) {
             return Err(Error::WorkspaceExists(id.to_string()));
         }
+        // Resolve the agent: explicit choice (must exist) else the default.
+        let agent_ref = match agent_ref {
+            Some(a) if !a.is_empty() => {
+                if !self.file.agents.iter().any(|ag| ag.id == a) {
+                    return Err(Error::Invalid(format!("unknown agent '{a}'")));
+                }
+                Some(a.to_string())
+            }
+            _ => self.default_agent().map(|ag| ag.id.clone()),
+        };
         let repo_path = repo_path.as_ref().to_path_buf();
         let ws = Workspace {
             id: id.to_string(),
             display_name: display_name.to_string(),
             repo_path: repo_path.to_string_lossy().to_string(),
-            credential_ref: CredentialRef {
-                name: credential.to_string(),
-            },
+            agent_ref,
             sensors: Vec::new(),
             approval_policy: ApprovalPolicy::default(),
             git_remote: git_remote.clone(),
@@ -146,11 +168,111 @@ impl Registry {
         self.save()
     }
 
-    /// Resolve the isolated Claude config/credential dir for a workspace.
-    /// Each subscription gets its own dir under `$WARREN_HOME/credentials/<name>`
-    /// so distinct workspaces can run distinct subscriptions (vision constraint 3).
-    pub fn credential_dir(&self, ws: &Workspace) -> PathBuf {
-        self.home.join("credentials").join(&ws.credential_ref.name)
+    // ---- agents ---------------------------------------------------------
+
+    pub fn list_agents(&self) -> &[Agent] {
+        &self.file.agents
+    }
+
+    pub fn get_agent(&self, id: &str) -> Result<&Agent> {
+        self.file
+            .agents
+            .iter()
+            .find(|a| a.id == id)
+            .ok_or_else(|| Error::Invalid(format!("unknown agent '{id}'")))
+    }
+
+    /// The default agent, if one is set (else the first registered agent).
+    pub fn default_agent(&self) -> Option<&Agent> {
+        self.file
+            .agents
+            .iter()
+            .find(|a| a.is_default)
+            .or_else(|| self.file.agents.first())
+    }
+
+    /// Register a new agent. The first agent added becomes the default.
+    pub fn add_agent(
+        &mut self,
+        id: &str,
+        display_name: &str,
+        kind: AgentKind,
+        command: &str,
+    ) -> Result<Agent> {
+        let id = id.trim();
+        if id.is_empty() {
+            return Err(Error::Invalid("agent id is empty".into()));
+        }
+        if self.file.agents.iter().any(|a| a.id == id) {
+            return Err(Error::Invalid(format!("agent '{id}' already exists")));
+        }
+        let command = command.trim();
+        let agent = Agent {
+            id: id.to_string(),
+            display_name: if display_name.trim().is_empty() {
+                kind.label().to_string()
+            } else {
+                display_name.trim().to_string()
+            },
+            kind,
+            command: if command.is_empty() {
+                kind.default_command().to_string()
+            } else {
+                command.to_string()
+            },
+            is_default: self.file.agents.is_empty(),
+        };
+        self.file.agents.push(agent.clone());
+        self.save()?;
+        Ok(agent)
+    }
+
+    pub fn remove_agent(&mut self, id: &str) -> Result<()> {
+        if self
+            .file
+            .workspaces
+            .iter()
+            .any(|w| w.agent_ref.as_deref() == Some(id))
+        {
+            return Err(Error::Invalid(format!(
+                "agent '{id}' is still used by a workspace"
+            )));
+        }
+        let was_default = self.file.agents.iter().any(|a| a.id == id && a.is_default);
+        let before = self.file.agents.len();
+        self.file.agents.retain(|a| a.id != id);
+        if self.file.agents.len() == before {
+            return Err(Error::Invalid(format!("unknown agent '{id}'")));
+        }
+        // Promote a new default if we removed the default one.
+        if was_default {
+            if let Some(first) = self.file.agents.first_mut() {
+                first.is_default = true;
+            }
+        }
+        self.save()
+    }
+
+    /// Mark one agent as the default (clears the flag on all others).
+    pub fn set_default_agent(&mut self, id: &str) -> Result<()> {
+        if !self.file.agents.iter().any(|a| a.id == id) {
+            return Err(Error::Invalid(format!("unknown agent '{id}'")));
+        }
+        for a in &mut self.file.agents {
+            a.is_default = a.id == id;
+        }
+        self.save()
+    }
+
+    /// Resolve the launch command for a workspace's agent (explicit ref, else
+    /// the default agent, else the `claude` fallback so a run never dead-ends).
+    pub fn agent_command(&self, ws: &Workspace) -> String {
+        ws.agent_ref
+            .as_deref()
+            .and_then(|id| self.file.agents.iter().find(|a| a.id == id))
+            .or_else(|| self.default_agent())
+            .map(|a| a.command.clone())
+            .unwrap_or_else(|| "claude".to_string())
     }
 
     /// Open the durable store for a workspace.
@@ -194,13 +316,39 @@ fn scaffold_workspace(repo_path: &Path, ws: &Workspace) -> Result<()> {
          - Durable state: `state/*.json` (git-synced as text; SQLite rebuilt on pull).\n\
          - Audit trail: `.agent/audit/`.\n\
          - Memory: `.agent/memory/` (MD, diffable).\n\n\
-         Credential: `{}`. Sensors are bound per workspace; until bound, the agent\n\
-         observes nothing.\n",
-        ws.display_name, ws.credential_ref.name
+         Agent: `{}`. The agent's command carries its own login/config. Sensors are\n\
+         bound per workspace; until bound, the agent observes nothing.\n\n\
+         ## warren MCP tools\n\n\
+         `.mcp.json` wires the `warren` MCP server (the `warren-mcp` binary) scoped\n\
+         to THIS workspace. Through it you can read tasks/queue/schedules/sensors,\n\
+         manage your tasks and schedules, and **propose** actuator calls.\n\n\
+         You can NOT approve or reject — outward sends (`*.send`, `jira.comment`,\n\
+         `email.send`) always wait for the human in the approval queue. Propose\n\
+         them with a draft; the human edits and approves. Internal work\n\
+         (`git.commit`, `task.*`, `memory.write`) auto-fires when proposed.\n",
+        ws.display_name,
+        ws.agent_ref.as_deref().unwrap_or("default")
     );
     write_if_absent(&repo_path.join("AGENTS.md"), &agents_md)?;
     write_if_absent(&repo_path.join("AGENT.md"), "See AGENTS.md.\n")?;
     write_if_absent(&repo_path.join("CLAUDE.md"), "See AGENTS.md.\n")?;
+
+    // Wire the per-workspace warren MCP server. Portable on purpose: only the
+    // workspace id is baked in (machine-local `$WARREN_HOME` is inherited from
+    // the launching process, like the rest of warren), so this file is safe to
+    // commit and sync across machines.
+    let mcp = serde_json::json!({
+        "mcpServers": {
+            "warren": {
+                "command": "warren-mcp",
+                "env": { "WARREN_WORKSPACE": ws.id }
+            }
+        }
+    });
+    write_if_absent(
+        &repo_path.join(".mcp.json"),
+        &format!("{}\n", serde_json::to_string_pretty(&mcp)?),
+    )?;
     Ok(())
 }
 
