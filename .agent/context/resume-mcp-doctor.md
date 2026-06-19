@@ -112,6 +112,19 @@ CLI gotcha: `--arg=--flag` must use `=` for leading-dash values (clap). `--env=K
 - `mcp_client` re-spawns the upstream per call (no daemon); assumes reconnect-safe. Fine
   for fake/bridge-backed; revisit for stateful upstreams (Q3d).
 
+## Global MCP mode (this repo is wired)
+
+`warren-mcp` now has a **global/management mode**: `WARREN_WORKSPACE` unset or `*` →
+manage workspaces/agents/MCP-servers + run any per-workspace tool with a `workspace` arg.
+Still no approve/reject (invariant 2 is global). The source repo ships a committed
+`.mcp.json` wiring `warren` with `WARREN_WORKSPACE=*`, so an agent working on warren can
+drive it directly — **restart the MCP client to load it.** Code: `warren-mcp/src/main.rs`
+(`handle_line_global`) + `tools.rs` (`list_global`/`call_global`). Docs: `manuals/mcp.md`
+"Global (management) mode".
+
+Self-test (the warren tools should appear next session): `workspace_list`, then
+`workspace_add` a scratch dir, `task_create {workspace, title}`, `doctor_check {workspace}`.
+
 ## Working rules (don't skip)
 
 - Surface parity: engine-first, then CLI/UI/MCP (`.agent/context/conventions.md`,

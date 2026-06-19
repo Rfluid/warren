@@ -90,7 +90,8 @@ workspaces — the permission boundary holds by construction.
   that could approve its own proposals would defeat the entire approval queue.
 - **No cross-workspace access**, no workspace/agent management, no direct git
   sync or docker control, no `tick`/`run`. Those stay on the human surfaces
-  (CLI/UI).
+  (CLI/UI) — except **global mode** (below) deliberately exposes cross-workspace
+  reads + workspace/agent/MCP-server management (still never approve/reject).
 
 ## How proposing respects the gate
 
@@ -105,6 +106,33 @@ workspaces — the permission boundary holds by construction.
 - Blocked by policy → `{"outcome":"forbidden", …}`.
 
 So the agent drafts and proposes; the wire never fires without a human.
+
+## Global (management) mode
+
+Set the `warren` server's `WARREN_WORKSPACE` to `*` (or leave it unset) and `warren-mcp`
+serves a **management control plane** instead of one workspace:
+
+- **Workspace management**: `workspace_list`, `workspace_show`, `workspace_add`,
+  `workspace_remove`.
+- **Agent management**: `agent_list`, `agent_add`, `agent_remove`, `agent_default`.
+- **MCP-server management**: `mcp_add`, `mcp_list`, `mcp_remove` (per workspace).
+- **Every per-workspace tool** (`task_*`, `queue_list`/`queue_show`, `schedule_*`,
+  `actuator_propose`, `doctor_check`/`doctor_fix`, `sync_status`, …) — now with a required
+  **`workspace`** argument to pick the target.
+
+This is privileged on purpose (it reaches across workspaces — useful for orchestration and
+for driving warren's own development). The human gate is unchanged: there is still **no
+`queue_approve`/`queue_reject`** (invariant 2 is global, not per-workspace).
+
+Wire it (e.g. to use warren from its own dev repo) with a committed `.mcp.json`:
+
+```json
+{ "mcpServers": { "warren": { "command": "warren-mcp", "env": { "WARREN_WORKSPACE": "*" } } } }
+```
+
+The warren source repo ships exactly this `.mcp.json`, so an agent working on warren can
+create/manage workspaces and exercise the tools directly. (MCP servers load at client
+start — restart your MCP client after adding it.)
 
 ## Proxy mode
 

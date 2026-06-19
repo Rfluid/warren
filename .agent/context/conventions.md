@@ -36,7 +36,11 @@ tags: [context, conventions]
    SQLite-ephemeral split.)
 4. **Secrets never enter git.** Reference credentials by `CredentialRef.name`.
 5. **Workspace is the isolation boundary.** Per-workspace config, sensors,
-   policy, credential/subscription, git remotes.
+   policy, credential/subscription, git remotes. The per-workspace `warren-mcp`
+   server cannot reach across workspaces. The **global `warren-mcp` mode**
+   (`WARREN_WORKSPACE=*`) is a sanctioned control plane that *does* cross
+   workspaces (manage/create workspaces + per-workspace tools via a `workspace`
+   arg) — but invariant 2 still holds there: **no approve/reject, ever**.
 6. **Comms reach the agent only through warren-proxied MCP servers.** The agent
    talks to `warren-mcp` (incl. its `proxy <server>` mode), never directly to an
    upstream comms MCP. A direct, un-proxied upstream entry in `.mcp.json` bypasses
