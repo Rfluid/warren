@@ -122,7 +122,13 @@ Per-task control: when creating/configuring a task you can set
 
 ## F6 — Talk to warren (interactive)
 
-1. From terminal/chat, run the workspace agent (MCPs + skills loaded).
+1. Run the workspace agent **interactively in a terminal** at the workspace
+   folder (MCPs + skills loaded; the `.agent/` contract loads from cwd). The
+   desktop app's **Talk to warren** box (collapsed by default — click the header
+   to expand) helps you start it: **Reveal in file
+   manager**, plus **Copy command** / **Copy path** for the resolved launch
+   command (no `-p` flag = interactive). It does *not* run a headless prompt for
+   you — the headless one-shot is the CLI's `warren run` (flow F5 / manuals).
 2. Use it to: tackle a specific task, ask it to update the task list, reshape a
    schedule, draft something, or just ask questions.
 3. Anything novel → warren updates **workspace memory** (facts, your comms

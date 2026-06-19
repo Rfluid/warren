@@ -98,6 +98,8 @@ pub struct AppState {
     pub schedule_cadence: Cadence,
     pub sensor_form_open: bool,
     pub sensor_kind: SensorKind,
+    /// Whether the "Talk to warren" box is expanded (collapsed → header only).
+    pub agent_box_open: bool,
     /// Approval whose draft is currently open in the shared editor, if any.
     pub editing_draft_id: Option<String>,
 
@@ -147,6 +149,7 @@ impl AppState {
             schedule_cadence: Cadence::EveryMinutes,
             sensor_form_open: false,
             sensor_kind: SensorKind::Discord,
+            agent_box_open: false,
             editing_draft_id: None,
             status: "Ready.".into(),
             status_is_error: false,
@@ -630,23 +633,35 @@ impl AppState {
     }
 
     /// Run an ad-hoc agent prompt (F6) — the agent box on the Tasks pane.
-    pub fn run_agent(&mut self, prompt: String) {
-        let ws = match self.require_ws() {
-            Ok(w) => w,
-            Err(e) => return self.fail(e),
+    /// Resolve the selected workspace's folder + interactive launch command.
+    /// The command is the agent's launch snippet with NO `-p` flag, so running
+    /// it in a terminal at the folder gives a full interactive session (the
+    /// `.agent/` contract loads from cwd). Headless one-shot runs live in the
+    /// CLI (`warren run`) and the scheduler, not here.
+    pub fn workspace_launch(&self) -> Option<(String, String)> {
+        let w = self.current()?;
+        let command = self.engine.registry().agent_command(w);
+        Some((w.repo_path.clone(), command))
+    }
+
+    /// Open the selected workspace folder in the OS file manager. Non-blocking:
+    /// we spawn the opener and return immediately (no wait on the GUI it opens).
+    pub fn reveal_workspace(&mut self) {
+        let path = match self.current() {
+            Some(w) => w.repo_path.clone(),
+            None => return self.fail("no workspace selected"),
         };
-        if prompt.trim().is_empty() {
-            return self.fail("prompt is empty");
+        let opener = if cfg!(target_os = "macos") {
+            "open"
+        } else if cfg!(target_os = "windows") {
+            "explorer"
+        } else {
+            "xdg-open"
+        };
+        match std::process::Command::new(opener).arg(&path).spawn() {
+            Ok(_) => self.note(format!("Opened {path} in file manager")),
+            Err(e) => self.fail(format!("could not open file manager (`{opener}`): {e}")),
         }
-        let prompt = prompt.trim().to_string();
-        self.act(move |eng| {
-            let r = eng.run(&ws, &prompt)?;
-            Ok(if r.success {
-                format!("Agent run ok ({} bytes out).", r.stdout.len())
-            } else {
-                format!("Agent run failed: {}", r.stderr.trim())
-            })
-        });
     }
 }
 

@@ -2,11 +2,12 @@
 title: "CLI: warren run & tick"
 status: current
 version: 0.1.0
-last_updated: 2026-06-17
-last_verified: 2026-06-17
+last_updated: 2026-06-18
+last_verified: 2026-06-18
 source_refs:
   - path: crates/warren-cli/src/main.rs
   - path: crates/warren-core/src/runner.rs
+  - path: crates/warren-ui/src/app/state.rs
 owner: "@rfluid"
 tags: [manuals, cli, agent, scheduler]
 ---
@@ -30,6 +31,13 @@ warren run work "summarize today's open tasks and suggest the next one"
   prompt rides in an env var, so no shell-escaping headaches).
 - stdout is printed; a non-zero exit fails the command.
 - The run is logged to `.agent/audit/runs/` in the workspace (flow F9).
+
+> **Headless vs interactive.** `warren run` is the *headless one-shot* (it appends
+> `-p`). For a back-and-forth session, run the agent yourself in a terminal at the
+> workspace folder **without** `-p`. The desktop app's **Talk to warren** box no
+> longer runs a headless prompt — it reveals the workspace folder and shows the
+> resolved launch command to copy, so you start the interactive session yourself
+> (`state.workspace_launch` / `state.reveal_workspace`).
 
 ## `warren tick <workspace>`
 

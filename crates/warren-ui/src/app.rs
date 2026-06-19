@@ -12,9 +12,10 @@ mod text_input;
 mod theme;
 
 use gpui::{
-    actions, div, prelude::*, px, rgb, size, svg, AnyElement, App, Application, Bounds, Context,
-    CursorStyle, Div, ElementId, Entity, Focusable, FontWeight, KeyBinding, MouseButton,
-    MouseMoveEvent, SharedString, Stateful, Svg, Window, WindowBounds, WindowOptions,
+    actions, div, prelude::*, px, rgb, size, svg, AnyElement, App, Application, Bounds,
+    ClipboardItem, Context, CursorStyle, Div, ElementId, Entity, Focusable, FontWeight,
+    KeyBinding, MouseButton, MouseMoveEvent, SharedString, Stateful, Svg, Window, WindowBounds,
+    WindowOptions,
 };
 
 use state::{AppState, Cadence, DockerOp, Pane};
@@ -93,7 +94,6 @@ struct Warren {
     // Add-task form + ad-hoc agent prompt.
     task_title: Entity<TextInput>,
     task_detail: Entity<TextInput>,
-    agent_prompt: Entity<TextInput>,
 
     // Add-schedule form.
     sched_name: Entity<TextInput>,
@@ -128,7 +128,6 @@ impl Warren {
             agent_name: mk(cx, "display name (optional)"),
             agent_command: mk(cx, "launch command (default: claude)"),
             task_title: mk(cx, "task title"),
-            agent_prompt: mk(cx, "ask warren to do something…"),
             task_detail: mk_multi(cx, "detail (optional)", 3, 10),
             sched_name: mk(cx, "name (e.g. nightly dep update)"),
             sched_command: mk_multi(cx, "prompt/command for the agent", 2, 8),
@@ -1231,21 +1230,79 @@ impl Warren {
             )
     }
 
-    fn render_agent_box(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_agent_box(&self, cx: &mut Context<Self>) -> Div {
+        let open = self.state.agent_box_open;
+        // Clickable header — toggles the expanded body. Always shown.
+        let header = div()
+            .id("agent-box-toggle")
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.state.agent_box_open = !this.state.agent_box_open;
+                cx.notify();
+            }))
+            .child(faint(if open { "▾" } else { "▸" }))
+            .child(section_title("Talk to warren (interactive)"));
+
+        if !open {
+            return card().child(header);
+        }
+
+        let Some((path, command)) = self.state.workspace_launch() else {
+            return card()
+                .child(header)
+                .child(muted("Select a workspace first."));
+        };
+        let path_copy = path.clone();
+        let cmd_copy = command.clone();
         card()
-            .child(section_title("Talk to warren (run the agent once)"))
-            .child(self.agent_prompt.clone())
+            .child(header)
+            .child(faint(
+                "Open a terminal in the workspace folder and launch the agent yourself — \
+                 you get a full interactive session (the .agent/ contract loads from cwd).",
+            ))
+            .child(faint("workspace folder"))
+            .child(muted(path.clone()))
+            .child(faint("launch command (no -p flag = interactive)"))
+            .child(muted(command.clone()))
             .child(
-                button("agent-run", "Run agent", theme::ACCENT, theme::ON_ACCENT).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        let prompt = this.agent_prompt.read(cx).content();
-                        this.state.run_agent(prompt);
-                        if !this.state.status_is_error {
-                            this.agent_prompt.update(cx, |i, cx| i.clear(cx));
-                        }
-                        cx.notify();
-                    }),
-                ),
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .child(
+                        button(
+                            "ws-reveal",
+                            "Reveal in file manager",
+                            theme::ACCENT,
+                            theme::ON_ACCENT,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.state.reveal_workspace();
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        ghost("ws-copy-cmd", "Copy command", theme::ACCENT).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(cmd_copy.clone()));
+                                this.state.note("Launch command copied to clipboard");
+                                cx.notify();
+                            },
+                        )),
+                    )
+                    .child(
+                        ghost("ws-copy-path", "Copy path", theme::MUTED).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(path_copy.clone()));
+                                this.state.note("Workspace path copied to clipboard");
+                                cx.notify();
+                            },
+                        )),
+                    ),
             )
     }
 
