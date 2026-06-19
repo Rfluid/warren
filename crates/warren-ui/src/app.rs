@@ -415,19 +415,35 @@ impl Warren {
                     .justify_between()
                     .child(faint("WORKSPACES"))
                     .child(
-                        ghost(
-                            "ws-add-toggle",
-                            if self.state.workspace_form_open {
-                                "−"
-                            } else {
-                                "+"
-                            },
-                            theme::ACCENT,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.state.workspace_form_open = !this.state.workspace_form_open;
-                            cx.notify();
-                        })),
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                ghost("ws-refresh", "↻", theme::MUTED).on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.state.refresh();
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                ghost(
+                                    "ws-add-toggle",
+                                    if self.state.workspace_form_open {
+                                        "−"
+                                    } else {
+                                        "+"
+                                    },
+                                    theme::ACCENT,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.state.workspace_form_open =
+                                        !this.state.workspace_form_open;
+                                    cx.notify();
+                                })),
+                            ),
                     ),
             )
             .child(
@@ -672,7 +688,23 @@ impl Warren {
             .bg(rgb(theme::SURFACE))
             .border_b_1()
             .border_color(rgb(theme::BORDER))
-            .child(header)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_start()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().child(header))
+                    .child(
+                        ghost("ws-data-refresh", "↻ Refresh", theme::MUTED)
+                            .flex_shrink_0()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.state.refresh();
+                                cx.notify();
+                            })),
+                    ),
+            )
             .child(div().flex().flex_row().gap_2().children(tabs))
     }
 

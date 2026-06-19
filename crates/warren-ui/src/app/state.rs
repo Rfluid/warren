@@ -280,6 +280,16 @@ impl AppState {
             .unwrap_or_default();
     }
 
+    /// Re-read everything from the engine (workspace list, agents, and the
+    /// selected workspace's snapshot) and report it in the status bar. Use when
+    /// on-disk state may have changed out of band — the CLI, the scheduler, the
+    /// MCP proxy, or another warren process — so the UI no longer reflects truth.
+    /// The last doctor report is left untouched (re-run doctor to refresh it).
+    pub fn refresh(&mut self) {
+        self.reload();
+        self.note("Refreshed.");
+    }
+
     pub fn note(&mut self, msg: impl Into<String>) {
         self.status = msg.into();
         self.status_is_error = false;
