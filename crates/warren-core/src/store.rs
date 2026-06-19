@@ -127,6 +127,13 @@ impl WorkspaceStore {
         Ok(())
     }
 
+    pub fn delete_task(&self, id: &str) -> Result<bool> {
+        let n = self
+            .conn
+            .execute("DELETE FROM tasks WHERE id=?1", params![id])?;
+        Ok(n > 0)
+    }
+
     pub fn get_task(&self, id: &str) -> Result<Option<Task>> {
         let ws = self.workspace.clone();
         Ok(self

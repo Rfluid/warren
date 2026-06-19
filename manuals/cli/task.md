@@ -2,8 +2,8 @@
 title: "CLI: warren task"
 status: current
 version: 0.1.0
-last_updated: 2026-06-17
-last_verified: 2026-06-17
+last_updated: 2026-06-18
+last_verified: 2026-06-18
 source_refs:
   - path: crates/warren-cli/src/main.rs
   - path: crates/warren-core/src/engine.rs
@@ -80,6 +80,18 @@ warren task trust work tsk_01HX… --auto         # back to auto
 This is the per-task half of the two-class trust model. Outward comms are the
 other class and **cannot** be toggled to silent send — see
 [../guides/approval-workflow.md](../guides/approval-workflow.md).
+
+## `task remove <workspace> <id>`
+
+Permanently delete a task record. Irreversible — prefer `task state … dropped`
+to keep the record for history; use `remove` only to purge.
+
+```bash
+warren task remove work tsk_01HX…
+```
+
+Reachable on every surface: the UI Tasks pane (the red **Delete** button on a
+task card) and the MCP `task_delete` tool.
 
 ## Where tasks live
 

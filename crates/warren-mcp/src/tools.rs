@@ -56,6 +56,11 @@ pub fn list() -> Value {
             "properties": {"id": {"type": "string"}, "auto": {"type": "boolean"}},
             "required": ["id","auto"]
         })),
+        tool("task_delete", "Permanently delete a task by id. This is irreversible.", json!({
+            "type": "object",
+            "properties": {"id": {"type": "string"}},
+            "required": ["id"]
+        })),
         tool("queue_list", "List approval-queue requests, newest first. Read-only — the agent cannot approve or reject.", json!({
             "type": "object",
             "properties": {
@@ -179,6 +184,10 @@ pub fn call(eng: &Engine, ws: &str, name: &str, args: &Value) -> Result<String, 
             let auto = req_bool(args, "auto")?;
             let t = eng.set_task_auto(ws, id, auto).map_err(map)?;
             Ok(to_text(&t))
+        }
+        "task_delete" => {
+            eng.delete_task(ws, req_str(args, "id")?).map_err(map)?;
+            Ok("deleted".into())
         }
         "queue_list" => {
             let only_pending = args

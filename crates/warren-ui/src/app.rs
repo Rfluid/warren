@@ -1074,6 +1074,15 @@ impl Warren {
                     }))
                     .into_any_element(),
                 );
+                let id = t.id.clone();
+                actions.push(
+                    ghost(("task-del", ix), "Delete", theme::DANGER)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.state.delete_task(id.clone());
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                );
 
                 let mut head: Vec<AnyElement> = vec![
                     chip(format!("{:?}", t.state), theme::task_state_color(t.state))

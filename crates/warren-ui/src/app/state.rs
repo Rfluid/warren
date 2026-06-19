@@ -368,6 +368,17 @@ impl AppState {
         });
     }
 
+    pub fn delete_task(&mut self, id: String) {
+        let ws = match self.require_ws() {
+            Ok(w) => w,
+            Err(e) => return self.fail(e),
+        };
+        self.act(move |eng| {
+            eng.delete_task(&ws, &id)?;
+            Ok(format!("Deleted task {id}"))
+        });
+    }
+
     // ---- schedules (F7) -------------------------------------------------
 
     pub fn add_schedule(

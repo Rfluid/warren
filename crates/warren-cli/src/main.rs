@@ -169,6 +169,8 @@ enum TaskCmd {
         #[arg(long)]
         checkpoint: bool,
     },
+    /// Permanently delete a task.
+    Remove { workspace: String, id: String },
 }
 
 #[derive(Subcommand)]
@@ -480,6 +482,10 @@ fn task(eng: &Engine, c: TaskCmd) -> Result<()> {
                 t.id,
                 if t.auto { "auto" } else { "checkpoint" }
             );
+        }
+        TaskCmd::Remove { workspace, id } => {
+            eng.delete_task(&workspace, &id)?;
+            println!("deleted task {id}");
         }
     }
     Ok(())

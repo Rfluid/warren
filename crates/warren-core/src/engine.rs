@@ -153,6 +153,14 @@ impl Engine {
         Ok(t)
     }
 
+    /// Permanently delete a task. Errors if the id is unknown.
+    pub fn delete_task(&self, ws: &str, id: &str) -> Result<()> {
+        if !self.store(ws)?.delete_task(id)? {
+            return Err(Error::TaskNotFound(id.to_string()));
+        }
+        Ok(())
+    }
+
     /// Toggle the per-task trust setting (F10). Outward sends still always gate.
     pub fn set_task_auto(&self, ws: &str, id: &str, auto: bool) -> Result<Task> {
         let store = self.store(ws)?;
