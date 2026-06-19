@@ -112,6 +112,12 @@ struct Warren {
 impl Warren {
     fn new(cx: &mut Context<Self>) -> Self {
         let mk = |cx: &mut Context<Self>, ph: &'static str| cx.new(|cx| TextInput::new(cx, ph));
+        // Soft-wrapping, auto-growing editors (Zed-like) for the long-text fields
+        // where you write to the agent: task detail, schedule prompt, and the
+        // outgoing draft. (min_lines, max_lines) bound the auto-height.
+        let mk_multi = |cx: &mut Context<Self>, ph: &'static str, min: usize, max: usize| {
+            cx.new(|cx| TextInput::multiline(cx, ph, min, max))
+        };
         Warren {
             state: AppState::new().expect("open warren engine"),
             ws_id: mk(cx, "id (e.g. work)"),
@@ -122,15 +128,15 @@ impl Warren {
             agent_name: mk(cx, "display name (optional)"),
             agent_command: mk(cx, "launch command (default: claude)"),
             task_title: mk(cx, "task title"),
-            task_detail: mk(cx, "detail (optional)"),
             agent_prompt: mk(cx, "ask warren to do something…"),
+            task_detail: mk_multi(cx, "detail (optional)", 3, 10),
             sched_name: mk(cx, "name (e.g. nightly dep update)"),
-            sched_command: mk(cx, "prompt/command for the agent"),
+            sched_command: mk_multi(cx, "prompt/command for the agent", 2, 8),
             sched_every: mk(cx, "minutes"),
             sched_daily: mk(cx, "HH:MM"),
             sensor_scope: mk(cx, "channel id / chat jid / JQL"),
             compose_path: mk(cx, "/path/to/compose.yml"),
-            draft_editor: mk(cx, "edit the outgoing message…"),
+            draft_editor: mk_multi(cx, "edit the outgoing message…", 4, 16),
         }
     }
 }
