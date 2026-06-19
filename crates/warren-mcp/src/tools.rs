@@ -91,6 +91,12 @@ pub fn list() -> Value {
             "required": ["id"]
         })),
         tool("sensor_list", "List sensors bound to the workspace (what it observes).", json!({"type": "object", "properties": {}})),
+        tool("doctor_check", "Run the workspace doctor and return the health report (checks + fixes). Read-only.", json!({"type": "object", "properties": {}})),
+        tool("doctor_fix", "Apply a deterministic doctor fix by check id. Internal-only (no outward act, no gate bypass), so it's allowed here.", json!({
+            "type": "object",
+            "properties": {"check": {"type": "string", "description": "The DoctorCheck id to fix."}},
+            "required": ["check"]
+        })),
         tool("sync_status", "Git status of the workspace.", json!({"type": "object", "properties": {}})),
         tool("workspace_info", "Details of the workspace this server is scoped to.", json!({"type": "object", "properties": {}})),
         tool("actuator_propose",
@@ -223,6 +229,11 @@ pub fn call(eng: &Engine, ws: &str, name: &str, args: &Value) -> Result<String, 
         "sensor_list" => {
             let w = eng.get_workspace(ws).map_err(map)?;
             Ok(to_text(&w.sensors))
+        }
+        "doctor_check" => Ok(to_text(&eng.doctor(ws).map_err(map)?)),
+        "doctor_fix" => {
+            let check = req_str(args, "check")?;
+            Ok(eng.doctor_fix(ws, check).map_err(map)?)
         }
         "sync_status" => Ok(eng.sync_status(ws).map_err(map)?),
         "workspace_info" => Ok(to_text(eng.get_workspace(ws).map_err(map)?)),

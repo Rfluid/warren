@@ -11,6 +11,8 @@
 //! the `.db` rebuilt locally on pull. The only ephemeral, rebuildable piece is
 //! the memory recall index. See `docs/engineering/data-model.md`.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 /// Stable identifier for a workspace (e.g. "work", "personal").
@@ -35,7 +37,16 @@ pub struct Workspace {
     #[serde(default)]
     pub agent_ref: Option<AgentId>,
     /// Sensors permitted for this workspace. Empty = the agent observes nothing.
+    ///
+    /// **Deprecated** in favor of [`Workspace::mcp_servers`] (a sensor is now a
+    /// read-only wrapped MCP server). Kept so older registries still load and the
+    /// legacy `warren sensor` path keeps working during migration. See
+    /// `docs/engineering/mcp-proxy.md`.
     pub sensors: Vec<SensorBinding>,
+    /// Upstream MCP servers warren fronts via the proxy gate (sensors/actuators).
+    /// Read tools pass through (scoped); `wrap.approval_tools` gate as approvals.
+    #[serde(default)]
+    pub mcp_servers: Vec<McpServer>,
     /// Per-action approval policy.
     pub approval_policy: ApprovalPolicy,
     /// Optional git remote URL warren auto-commits/pushes the workspace to.
@@ -107,7 +118,79 @@ pub struct Agent {
     pub is_default: bool,
 }
 
+/// An upstream MCP server warren fronts through its proxy gate
+/// (`warren-mcp proxy <id>`). A **sensor** is an `McpServer` whose tools are all
+/// reads; an **actuator** is the server's `wrap.approval_tools`. Warren — not the
+/// upstream MCP — is the source of truth for scope + the human gate. Machine-local
+/// (lives in the registry alongside the workspace), so launch config never enters
+/// git. See `docs/engineering/mcp-proxy.md`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct McpServer {
+    /// Short id; also the `.mcp.json` proxy entry name (e.g. "whatsapp").
+    pub id: String,
+    /// Upstream MCP launch program (e.g. "whatsapp-mcp").
+    pub command: String,
+    /// Arguments passed to the upstream program.
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Environment for the upstream program (tokens, session paths, ...).
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    /// How warren wraps this server's tools.
+    #[serde(default)]
+    pub wrap: WrapPolicy,
+}
+
+/// Which of a wrapped server's tools gate, which pass through, and the scope
+/// warren enforces. Fail-closed intent: a tool the human has not classified as a
+/// read should be treated as gated.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WrapPolicy {
+    /// Tool names that MUST pass the human gate (outward/destructive). A call to
+    /// any of these becomes an `mcp:<server>.<tool>` [`ApprovalRequest`].
+    #[serde(default)]
+    pub approval_tools: Vec<String>,
+    /// Tools that pass through to the upstream without gating.
+    #[serde(default)]
+    pub read_tools: ReadTools,
+    /// Fine-grained scope warren enforces (allowed chat/channel ids, JQL, ...).
+    /// Generic JSON for now; precise enforcement shape is deferred (Q3a).
+    #[serde(default)]
+    pub scope: serde_json::Value,
+}
+
+/// Which non-gated tools pass through the proxy.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadTools {
+    /// Everything not listed in `approval_tools` passes through.
+    #[default]
+    Rest,
+    /// Only these explicit tools pass through; all others are denied.
+    Explicit(Vec<String>),
+}
+
+impl McpServer {
+    /// Whether a tool call must pass the human gate (i.e. is an actuator).
+    pub fn is_gated(&self, tool: &str) -> bool {
+        self.wrap.approval_tools.iter().any(|t| t == tool)
+    }
+
+    /// Whether a tool is allowed to pass through as a read (observe) call.
+    pub fn is_read(&self, tool: &str) -> bool {
+        if self.is_gated(tool) {
+            return false;
+        }
+        match &self.wrap.read_tools {
+            ReadTools::Rest => true,
+            ReadTools::Explicit(list) => list.iter().any(|t| t == tool),
+        }
+    }
+}
+
 /// Binds a sensor adapter to a workspace, scoping exactly what it may observe.
+///
+/// **Deprecated** — superseded by [`McpServer`]; see `docs/engineering/mcp-proxy.md`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SensorBinding {
     pub kind: SensorKind,
@@ -221,6 +304,10 @@ pub enum ApprovalDecision {
 pub fn is_outward(actuator: &str) -> bool {
     actuator.ends_with(".send")
         || matches!(actuator, "jira.comment" | "jira.transition" | "email.send")
+        // Any wrapped-MCP act tool (`mcp:<server>.<tool>`). The proxy only ever
+        // proposes tools the human put in `approval_tools`, so every `mcp:*`
+        // request is gated and can never auto-fire.
+        || actuator.starts_with("mcp:")
 }
 
 /// A side-effecting call the brain wants to make. Cannot execute until it
@@ -247,6 +334,11 @@ pub struct ApprovalRequest {
     /// Where the request came from (e.g. "sensor:discord#general", "task:abc").
     #[serde(default)]
     pub source: Option<String>,
+    /// Reject-with-feedback text, surfaced back to the agent on its next read so
+    /// it can revise. Set when a human rejects with a reason (F11). `None` while
+    /// pending or on a bare reject.
+    #[serde(default)]
+    pub feedback: Option<String>,
     pub created_at: Timestamp,
     #[serde(default)]
     pub decided_at: Option<Timestamp>,
@@ -381,9 +473,92 @@ impl ScheduleSpec {
     }
 }
 
+// ---- doctor (workspace health) ------------------------------------------
+
+/// The result of running the workspace doctor: one entry per check.
+/// See `docs/engineering/doctor.md`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DoctorReport {
+    pub workspace: WorkspaceId,
+    pub checks: Vec<DoctorCheck>,
+}
+
+impl DoctorReport {
+    /// True if any check failed (drives a non-zero CLI exit).
+    pub fn has_failures(&self) -> bool {
+        self.checks.iter().any(|c| c.status == CheckStatus::Fail)
+    }
+}
+
+/// One workspace health check + how to resolve it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DoctorCheck {
+    /// Stable id, e.g. "mcp.proxy-entries-match-registry".
+    pub id: String,
+    pub title: String,
+    pub severity: Severity,
+    pub status: CheckStatus,
+    /// What exactly is wrong (paths, values), human-readable.
+    pub detail: String,
+    pub fix: Fix,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    Info,
+    Warn,
+    Error,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckStatus {
+    Ok,
+    Warn,
+    Fail,
+}
+
+/// How a failed check can be resolved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "prompt", rename_all = "snake_case")]
+pub enum Fix {
+    /// Nothing to fix (informational / already ok).
+    None,
+    /// `engine.doctor_fix(ws, check_id)` resolves it deterministically.
+    Deterministic,
+    /// Not safely automatable — a ready agent prompt the human copies to the
+    /// workspace agent (which runs `doctor_fix` over MCP).
+    AgentPrompt(String),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mcp_actuators_are_outward() {
+        assert!(is_outward("mcp:whatsapp.send_message"));
+        assert!(is_outward("mcp:discord.delete_message"));
+    }
+
+    #[test]
+    fn wrap_policy_classification() {
+        let s = McpServer {
+            id: "whatsapp".into(),
+            command: "wa-mcp".into(),
+            args: vec![],
+            env: BTreeMap::new(),
+            wrap: WrapPolicy {
+                approval_tools: vec!["send_message".into()],
+                read_tools: ReadTools::Rest,
+                scope: serde_json::Value::Null,
+            },
+        };
+        assert!(s.is_gated("send_message"));
+        assert!(!s.is_read("send_message"));
+        assert!(s.is_read("list_messages"));
+    }
 
     #[test]
     fn outward_classification() {

@@ -4,11 +4,13 @@
 //! later); both talk to the core over the same narrow API boundary. See
 //! `docs/planning/roadmap.md`.
 
+use std::collections::BTreeMap;
+
 use anyhow::Result;
 use clap::{Args, Parser, Subcommand};
 use warren_core::approval::{Proposal, Proposed};
 use warren_core::Engine;
-use warren_types::{AgentKind, ScheduleSpec, SensorKind, TaskState};
+use warren_types::{AgentKind, McpServer, ScheduleSpec, SensorKind, TaskState, WrapPolicy};
 
 #[derive(Parser)]
 #[command(
@@ -33,9 +35,15 @@ enum Command {
     /// Manage agent backends (machine-local, reused across workspaces).
     #[command(subcommand)]
     Agent(AgentCmd),
-    /// Bind / list sensors (what warren observes).
+    /// Bind / list sensors (what warren observes). Deprecated → see `warren mcp`.
     #[command(subcommand)]
     Sensor(SensorCmd),
+    /// Register + wrap upstream MCP servers (sensors/actuators via the proxy gate).
+    #[command(subcommand)]
+    Mcp(McpCmd),
+    /// Workspace health checks + fixes (F12).
+    #[command(subcommand)]
+    Doctor(DoctorCmd),
     /// The task list.
     #[command(subcommand)]
     Task(TaskCmd),
@@ -126,6 +134,48 @@ enum SensorCmd {
 }
 
 #[derive(Subcommand)]
+enum McpCmd {
+    /// Register an upstream MCP server warren will front via the proxy.
+    Add {
+        workspace: String,
+        /// Short id (also the `.mcp.json` proxy entry name), e.g. "whatsapp".
+        id: String,
+        /// Upstream launch program, e.g. "whatsapp-mcp".
+        command: String,
+        /// Argument passed to the upstream (repeatable). Accepts leading dashes.
+        #[arg(long = "arg", allow_hyphen_values = true)]
+        args: Vec<String>,
+        /// Environment var as KEY=VALUE (repeatable).
+        #[arg(long = "env")]
+        env: Vec<String>,
+    },
+    /// Set a server's wrap policy: which tools gate + the scope warren enforces.
+    Wrap {
+        workspace: String,
+        id: String,
+        /// Tool that must pass the human gate (repeatable). Fail closed: classify
+        /// every outward/destructive tool here.
+        #[arg(long = "approval-tool")]
+        approval_tool: Vec<String>,
+        /// JSON scope warren enforces (allowed chats/channels/JQL).
+        #[arg(long)]
+        scope: Option<String>,
+    },
+    /// List registered MCP servers for a workspace.
+    List { workspace: String },
+    /// Remove a registered server (+ its `.mcp.json` proxy entry).
+    Remove { workspace: String, id: String },
+}
+
+#[derive(Subcommand)]
+enum DoctorCmd {
+    /// Run all checks (exit non-zero if any fail).
+    Check { workspace: String },
+    /// Apply a deterministic fix by check id.
+    Fix { workspace: String, check: String },
+}
+
+#[derive(Subcommand)]
 enum TaskCmd {
     /// Create a task.
     Add {
@@ -212,8 +262,13 @@ enum QueueCmd {
         #[arg(long)]
         draft: Option<String>,
     },
-    /// Reject a pending request → it vanishes (F4).
-    Reject { workspace: String, id: String },
+    /// Reject a pending request (F4). Optional --feedback is surfaced to the agent.
+    Reject {
+        workspace: String,
+        id: String,
+        #[arg(long)]
+        feedback: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -279,6 +334,8 @@ fn main() -> Result<()> {
         Command::Workspace(c) => workspace(&mut eng, c)?,
         Command::Agent(c) => agent(&mut eng, c)?,
         Command::Sensor(c) => sensor(&mut eng, c)?,
+        Command::Mcp(c) => mcp(&mut eng, c)?,
+        Command::Doctor(c) => doctor(&eng, c)?,
         Command::Task(c) => task(&eng, c)?,
         Command::Queue(c) => queue(&eng, c)?,
         Command::Schedule(c) => schedule(&eng, c)?,
@@ -408,6 +465,120 @@ fn sensor(eng: &mut Engine, c: SensorCmd) -> Result<()> {
             for s in &w.sensors {
                 println!("{:<10} {}", s.kind.as_str(), s.scope);
             }
+        }
+    }
+    Ok(())
+}
+
+fn mcp(eng: &mut Engine, c: McpCmd) -> Result<()> {
+    match c {
+        McpCmd::Add {
+            workspace,
+            id,
+            command,
+            args,
+            env,
+        } => {
+            let mut envs = BTreeMap::new();
+            for kv in env {
+                let (k, v) = kv
+                    .split_once('=')
+                    .ok_or_else(|| anyhow::anyhow!("--env wants KEY=VALUE, got '{kv}'"))?;
+                envs.insert(k.to_string(), v.to_string());
+            }
+            eng.add_mcp_server(
+                &workspace,
+                McpServer {
+                    id: id.clone(),
+                    command,
+                    args,
+                    env: envs,
+                    wrap: WrapPolicy::default(),
+                },
+            )?;
+            println!("registered mcp server '{id}' on '{workspace}' (.mcp.json regenerated)");
+            println!("next: classify outward tools with `warren mcp wrap {workspace} {id} --approval-tool <tool>`");
+        }
+        McpCmd::Wrap {
+            workspace,
+            id,
+            approval_tool,
+            scope,
+        } => {
+            let scope = match scope {
+                Some(s) => serde_json::from_str(&s)
+                    .map_err(|e| anyhow::anyhow!("--scope must be JSON: {e}"))?,
+                None => serde_json::Value::Null,
+            };
+            eng.set_mcp_wrap(
+                &workspace,
+                &id,
+                WrapPolicy {
+                    approval_tools: approval_tool,
+                    read_tools: warren_types::ReadTools::Rest,
+                    scope,
+                },
+            )?;
+            println!("updated wrap policy for '{id}'");
+        }
+        McpCmd::List { workspace } => {
+            let servers = eng.list_mcp_servers(&workspace)?;
+            if servers.is_empty() {
+                println!("no mcp servers — add one with `warren mcp add`");
+            }
+            for s in servers {
+                println!(
+                    "{:<12} cmd={:<20} gated=[{}] scope={}",
+                    s.id,
+                    s.command,
+                    s.wrap.approval_tools.join(","),
+                    if s.wrap.scope.is_null() { "none" } else { "set" }
+                );
+            }
+        }
+        McpCmd::Remove { workspace, id } => {
+            eng.remove_mcp_server(&workspace, &id)?;
+            println!("removed mcp server '{id}' (.mcp.json regenerated)");
+        }
+    }
+    Ok(())
+}
+
+fn doctor(eng: &Engine, c: DoctorCmd) -> Result<()> {
+    match c {
+        DoctorCmd::Check { workspace } => {
+            let report = eng.doctor(&workspace)?;
+            let (mut warns, mut fails) = (0, 0);
+            for c in &report.checks {
+                let mark = match c.status {
+                    warren_types::CheckStatus::Ok => "✔",
+                    warren_types::CheckStatus::Warn => {
+                        warns += 1;
+                        "⚠"
+                    }
+                    warren_types::CheckStatus::Fail => {
+                        fails += 1;
+                        "✖"
+                    }
+                };
+                let tag = match &c.fix {
+                    warren_types::Fix::Deterministic => "  [fix]",
+                    warren_types::Fix::AgentPrompt(_) => "  [agent]",
+                    warren_types::Fix::None => "",
+                };
+                println!("{mark} {:<34} {}{tag}", c.id, c.detail);
+                if let warren_types::Fix::AgentPrompt(p) = &c.fix {
+                    println!("    prompt: {p}");
+                }
+            }
+            println!("\n{fails} error(s), {warns} warning(s)");
+            if report.has_failures() {
+                anyhow::bail!("workspace has failing checks");
+            }
+        }
+        DoctorCmd::Fix { workspace, check } => {
+            let msg = eng.doctor_fix(&workspace, &check)?;
+            println!("{msg}");
         }
     }
     Ok(())
@@ -561,8 +732,12 @@ fn queue(eng: &Engine, c: QueueCmd) -> Result<()> {
             let result = eng.approve(&workspace, &id, draft)?;
             println!("approved {id} → {result}");
         }
-        QueueCmd::Reject { workspace, id } => {
-            eng.reject(&workspace, &id)?;
+        QueueCmd::Reject {
+            workspace,
+            id,
+            feedback,
+        } => {
+            eng.reject(&workspace, &id, feedback)?;
             println!("rejected {id}");
         }
     }

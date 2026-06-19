@@ -12,6 +12,7 @@
 //! goes to stderr.
 
 mod protocol;
+mod proxy;
 mod tools;
 
 use std::io::{self, BufRead, Write};
@@ -25,6 +26,18 @@ use warren_core::Engine;
 const PROTOCOL_VERSION: &str = "2024-11-05";
 
 fn main() {
+    // Proxy mode: `warren-mcp proxy <server-id>` fronts one upstream MCP.
+    let argv: Vec<String> = std::env::args().collect();
+    if argv.get(1).map(String::as_str) == Some("proxy") {
+        match argv.get(2) {
+            Some(server_id) => proxy::run(server_id),
+            None => {
+                eprintln!("warren-mcp proxy: usage: warren-mcp proxy <server-id>");
+                std::process::exit(2);
+            }
+        }
+    }
+
     let ws = match std::env::var("WARREN_WORKSPACE") {
         Ok(w) if !w.trim().is_empty() => w,
         _ => {

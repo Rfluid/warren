@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS approvals (
     draft       TEXT,
     reason      TEXT,
     source      TEXT,
+    feedback    TEXT,
     created_at  INTEGER NOT NULL,
     decided_at  INTEGER
 );
@@ -90,6 +91,9 @@ impl WorkspaceStore {
         let fresh = !db_path.exists();
         let conn = Connection::open(&db_path)?;
         conn.execute_batch(SCHEMA)?;
+        // Migration for DBs created before `feedback` existed (F11). Ignored if
+        // the column is already present.
+        let _ = conn.execute("ALTER TABLE approvals ADD COLUMN feedback TEXT", []);
         let mut store = WorkspaceStore {
             conn,
             workspace: workspace.clone(),
@@ -206,10 +210,10 @@ impl WorkspaceStore {
 
     pub fn upsert_approval(&self, a: &ApprovalRequest) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO approvals (id,actuator,payload,state,draft,reason,source,created_at,decided_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+            "INSERT INTO approvals (id,actuator,payload,state,draft,reason,source,feedback,created_at,decided_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
              ON CONFLICT(id) DO UPDATE SET
-               actuator=?2, payload=?3, state=?4, draft=?5, reason=?6, source=?7, decided_at=?9",
+               actuator=?2, payload=?3, state=?4, draft=?5, reason=?6, source=?7, feedback=?8, decided_at=?10",
             params![
                 a.id,
                 a.actuator,
@@ -218,6 +222,7 @@ impl WorkspaceStore {
                 a.draft,
                 a.reason,
                 a.source,
+                a.feedback,
                 a.created_at,
                 a.decided_at,
             ],
@@ -408,8 +413,8 @@ impl WorkspaceStore {
         }
         for a in read_json::<ApprovalRequest>(&dir.join("approvals.json"))? {
             tx.execute(
-                "INSERT INTO approvals (id,actuator,payload,state,draft,reason,source,created_at,decided_at)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                "INSERT INTO approvals (id,actuator,payload,state,draft,reason,source,feedback,created_at,decided_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
                 params![
                     a.id,
                     a.actuator,
@@ -418,6 +423,7 @@ impl WorkspaceStore {
                     a.draft,
                     a.reason,
                     a.source,
+                    a.feedback,
                     a.created_at,
                     a.decided_at
                 ],
@@ -494,6 +500,7 @@ fn row_to_approval(r: &rusqlite::Row, ws: &WorkspaceId) -> rusqlite::Result<Appr
         draft: r.get("draft")?,
         reason: r.get("reason")?,
         source: r.get("source")?,
+        feedback: r.get("feedback")?,
         created_at: r.get("created_at")?,
         decided_at: r.get("decided_at")?,
     })

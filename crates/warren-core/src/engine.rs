@@ -7,9 +7,13 @@
 
 use std::path::{Path, PathBuf};
 
-use warren_types::{Schedule, ScheduleSpec, SensorBinding, SensorKind, Task, TaskState, Workspace};
+use warren_types::{
+    DoctorReport, McpServer, Schedule, ScheduleSpec, SensorBinding, SensorKind, Task, TaskState,
+    WrapPolicy, Workspace,
+};
 
 use crate::approval::{self, Proposal, Proposed};
+use crate::doctor;
 use crate::error::{Error, Result};
 use crate::registry::Registry;
 use crate::runner::{self, RunResult};
@@ -184,6 +188,7 @@ impl Engine {
             &store,
             Path::new(&workspace.repo_path),
             &workspace.approval_policy,
+            &workspace.mcp_servers,
             p,
         )
     }
@@ -221,12 +226,54 @@ impl Engine {
     pub fn approve(&self, ws: &str, id: &str, edited_draft: Option<String>) -> Result<String> {
         let workspace = self.registry.get(ws)?.clone();
         let store = self.store(ws)?;
-        approval::approve(&store, Path::new(&workspace.repo_path), id, edited_draft)
+        approval::approve(
+            &store,
+            Path::new(&workspace.repo_path),
+            &workspace.mcp_servers,
+            id,
+            edited_draft,
+        )
     }
 
-    pub fn reject(&self, ws: &str, id: &str) -> Result<()> {
+    /// Reject a pending request. `feedback` (optional) is surfaced back to the
+    /// agent so it can revise (F11).
+    pub fn reject(&self, ws: &str, id: &str, feedback: Option<String>) -> Result<()> {
         let store = self.store(ws)?;
-        approval::reject(&store, id)
+        approval::reject(&store, id, feedback)
+    }
+
+    // ---- wrapped MCP servers (the proxy gate) --------------------------
+
+    pub fn add_mcp_server(&mut self, ws: &str, server: McpServer) -> Result<()> {
+        self.registry.add_mcp_server(ws, server)
+    }
+
+    pub fn set_mcp_wrap(&mut self, ws: &str, server_id: &str, wrap: WrapPolicy) -> Result<()> {
+        self.registry.set_mcp_wrap(ws, server_id, wrap)
+    }
+
+    pub fn remove_mcp_server(&mut self, ws: &str, server_id: &str) -> Result<()> {
+        self.registry.remove_mcp_server(ws, server_id)
+    }
+
+    pub fn list_mcp_servers(&self, ws: &str) -> Result<Vec<McpServer>> {
+        Ok(self.registry.get(ws)?.mcp_servers.clone())
+    }
+
+    pub fn mcp_server(&self, ws: &str, server_id: &str) -> Result<McpServer> {
+        self.registry.mcp_server(ws, server_id)
+    }
+
+    // ---- doctor (workspace health) -------------------------------------
+
+    /// Run all workspace health checks (F12).
+    pub fn doctor(&self, ws: &str) -> Result<DoctorReport> {
+        doctor::run(&self.registry, ws)
+    }
+
+    /// Apply a deterministic doctor fix by check id.
+    pub fn doctor_fix(&self, ws: &str, check_id: &str) -> Result<String> {
+        doctor::fix(&self.registry, ws, check_id)
     }
 
     // ---- schedules (F7) -------------------------------------------------

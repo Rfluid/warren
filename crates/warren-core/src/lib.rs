@@ -18,8 +18,10 @@
 pub mod actuators;
 pub mod approval;
 pub mod docker;
+pub mod doctor;
 pub mod engine;
 pub mod error;
+pub mod mcp_client;
 pub mod registry;
 pub mod runner;
 pub mod scheduler;

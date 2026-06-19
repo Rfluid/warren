@@ -10,7 +10,9 @@
 //! Auto-decided internal calls execute immediately; everything else waits in the
 //! queue as `Pending` until a human approves (then it fires) or rejects.
 
-use warren_types::{is_outward, ApprovalDecision, ApprovalPolicy, ApprovalRequest, ApprovalState};
+use warren_types::{
+    is_outward, ApprovalDecision, ApprovalPolicy, ApprovalRequest, ApprovalState, McpServer,
+};
 
 use crate::error::{Error, Result};
 use crate::store::WorkspaceStore;
@@ -101,10 +103,13 @@ pub enum Proposed {
 }
 
 /// Propose an actuator call: classify, then auto-fire / queue / forbid.
+/// `servers` are the workspace's wrapped MCP servers (for executing approved
+/// `mcp:*` calls); empty for internal-only proposals.
 pub fn propose(
     store: &WorkspaceStore,
     repo_path: &std::path::Path,
     policy: &ApprovalPolicy,
+    servers: &[McpServer],
     p: Proposal,
 ) -> Result<Proposed> {
     let decision = decide(policy, &p.actuator, p.task_auto);
@@ -117,6 +122,7 @@ pub fn propose(
         draft: p.draft,
         reason: p.reason,
         source: p.source,
+        feedback: None,
         created_at: now(),
         decided_at: None,
     };
@@ -129,8 +135,8 @@ pub fn propose(
             Ok(Proposed::Forbidden(req))
         }
         ApprovalDecision::Auto => {
-            // Internal work only ever reaches here (outward clamps above).
-            let result = crate::actuators::execute(store, repo_path, &req)?;
+            // Internal work only ever reaches here (outward + mcp:* clamp above).
+            let result = crate::actuators::execute(store, repo_path, servers, &req)?;
             req.state = ApprovalState::Executed;
             req.decided_at = Some(now());
             store.upsert_approval(&req)?;
@@ -151,6 +157,7 @@ pub fn propose(
 pub fn approve(
     store: &WorkspaceStore,
     repo_path: &std::path::Path,
+    servers: &[McpServer],
     id: &str,
     edited_draft: Option<String>,
 ) -> Result<String> {
@@ -166,15 +173,20 @@ pub fn approve(
     if let Some(d) = edited_draft {
         req.draft = Some(d);
     }
-    let result = crate::actuators::execute(store, repo_path, &req)?;
+    let result = crate::actuators::execute(store, repo_path, servers, &req)?;
     req.state = ApprovalState::Executed;
     req.decided_at = Some(now());
     store.upsert_approval(&req)?;
     Ok(result)
 }
 
-/// Human rejects a pending request → it vanishes (F4).
-pub fn reject(store: &WorkspaceStore, id: &str) -> Result<()> {
+/// Human rejects a pending request → state becomes `Rejected` (kept as a record).
+/// `feedback` (optional) is surfaced back to the agent so it can revise (F11).
+pub fn reject(
+    store: &WorkspaceStore,
+    id: &str,
+    feedback: Option<String>,
+) -> Result<()> {
     let mut req = store
         .get_approval(id)?
         .ok_or_else(|| Error::ApprovalNotFound(id.to_string()))?;
@@ -185,6 +197,7 @@ pub fn reject(store: &WorkspaceStore, id: &str) -> Result<()> {
         ));
     }
     req.state = ApprovalState::Rejected;
+    req.feedback = feedback;
     req.decided_at = Some(now());
     store.upsert_approval(&req)?;
     Ok(())

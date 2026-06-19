@@ -105,6 +105,11 @@ struct Warren {
     sensor_scope: Entity<TextInput>,
     compose_path: Entity<TextInput>,
 
+    // Add-MCP-server form.
+    mcp_id: Entity<TextInput>,
+    mcp_command: Entity<TextInput>,
+    mcp_tools: Entity<TextInput>,
+
     // Shared editor for the approval draft currently being edited.
     draft_editor: Entity<TextInput>,
 }
@@ -135,6 +140,9 @@ impl Warren {
             sched_daily: mk(cx, "HH:MM"),
             sensor_scope: mk(cx, "channel id / chat jid / JQL"),
             compose_path: mk(cx, "/path/to/compose.yml"),
+            mcp_id: mk(cx, "id (e.g. whatsapp)"),
+            mcp_command: mk(cx, "launch command (e.g. whatsapp-mcp)"),
+            mcp_tools: mk(cx, "gated tools, comma-sep (e.g. send_message)"),
             draft_editor: mk_multi(cx, "edit the outgoing message…", 4, 16),
         }
     }
@@ -679,6 +687,18 @@ impl Warren {
                 .count(),
             Pane::Tasks => self.state.tasks.len(),
             Pane::Schedules => self.state.schedules.len(),
+            Pane::Mcp => self.state.mcp_servers.len(),
+            Pane::Doctor => self
+                .state
+                .doctor_report
+                .as_ref()
+                .map(|r| {
+                    r.checks
+                        .iter()
+                        .filter(|c| c.status != warren_types::CheckStatus::Ok)
+                        .count()
+                })
+                .unwrap_or(0),
             Pane::Sensors => self.state.sensors.len(),
             Pane::Health => 0,
             Pane::Agents => self.state.agents.len(),
@@ -701,6 +721,8 @@ impl Warren {
             Pane::Approvals => self.render_approvals(cx).into_any_element(),
             Pane::Tasks => self.render_tasks(cx).into_any_element(),
             Pane::Schedules => self.render_schedules(cx).into_any_element(),
+            Pane::Mcp => self.render_mcp(cx).into_any_element(),
+            Pane::Doctor => self.render_doctor(cx).into_any_element(),
             Pane::Sensors => self.render_sensors(cx).into_any_element(),
             Pane::Health => self.render_health(cx).into_any_element(),
             Pane::Agents => self.render_agents(cx).into_any_element(),
@@ -1515,6 +1537,227 @@ impl Warren {
                     .gap_2()
                     .child(div().w(px(140.)).child(input.clone()))
                     .child(muted(suffix.to_string())),
+            )
+    }
+
+    // ---- MCP servers (the proxy gate) ----------------------------------
+
+    fn render_mcp(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows: Vec<AnyElement> = self
+            .state
+            .mcp_servers
+            .iter()
+            .map(|s| {
+                let id = s.id.clone();
+                let gated = if s.wrap.approval_tools.is_empty() {
+                    "no gated tools — classify outward tools!".to_string()
+                } else {
+                    format!("gated: {}", s.wrap.approval_tools.join(", "))
+                };
+                card()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(chip(s.id.clone(), theme::ACCENT))
+                            .child(muted(format!("$ {}", s.command)))
+                            .child(div().flex_1())
+                            .child(
+                                ghost(SharedString::from(format!("mcp-rm-{}", s.id)), "Remove", theme::DANGER).on_click(
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.state.remove_mcp_server(id.clone());
+                                        cx.notify();
+                                    }),
+                                ),
+                            ),
+                    )
+                    .child(faint(gated))
+                    .into_any_element()
+            })
+            .collect();
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(section_title("MCP servers — wrapped comms (proxy gate)"))
+                    .child(
+                        ghost(
+                            "mcp-add-toggle",
+                            if self.state.mcp_form_open { "−" } else { "+ Add" },
+                            theme::ACCENT,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.state.mcp_form_open = !this.state.mcp_form_open;
+                            cx.notify();
+                        })),
+                    ),
+            )
+            .child(muted(
+                "Warren fronts each upstream comms MCP through a proxy: read tools observe within scope; \
+                 gated tools become approvals. The agent reaches them only through warren.",
+            ))
+            .children(if self.state.mcp_form_open {
+                Some(self.render_mcp_form(cx))
+            } else {
+                None
+            })
+            .children(if self.state.mcp_servers.is_empty() {
+                Some(card().child(muted("No MCP servers registered.")))
+            } else {
+                None
+            })
+            .children(rows)
+    }
+
+    fn render_mcp_form(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        card()
+            .child(field("Server id", &self.mcp_id))
+            .child(field("Launch command", &self.mcp_command))
+            .child(field("Gated tools (comma-separated)", &self.mcp_tools))
+            .child(faint(
+                "Fail closed: list every outward/destructive tool here. Args/env via the CLI (`warren mcp add`).",
+            ))
+            .child(
+                div().flex().flex_row().gap_2().child(
+                    button("mcp-create", "Add", theme::ACCENT, theme::ON_ACCENT).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            let id = this.mcp_id.read(cx).content();
+                            let command = this.mcp_command.read(cx).content();
+                            let tools = this.mcp_tools.read(cx).content();
+                            this.state.add_mcp_server(id, command, tools);
+                            if !this.state.status_is_error {
+                                this.mcp_id.update(cx, |i, cx| i.clear(cx));
+                                this.mcp_command.update(cx, |i, cx| i.clear(cx));
+                                this.mcp_tools.update(cx, |i, cx| i.clear(cx));
+                            }
+                            cx.notify();
+                        }),
+                    ),
+                ),
+            )
+    }
+
+    // ---- Doctor (workspace health) -------------------------------------
+
+    fn render_doctor(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows: Vec<AnyElement> = match &self.state.doctor_report {
+            None => vec![card()
+                .child(muted("Run doctor to check this workspace is well-formed."))
+                .into_any_element()],
+            Some(report) => report
+                .checks
+                .iter()
+                .map(|c| self.render_doctor_check(c, cx).into_any_element())
+                .collect(),
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(section_title("Doctor — workspace health"))
+                    .child(
+                        button("doctor-run", "Run doctor", theme::ACCENT, theme::ON_ACCENT)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.state.run_doctor();
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .children(rows)
+    }
+
+    fn render_doctor_check(
+        &self,
+        c: &warren_types::DoctorCheck,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        use warren_types::{CheckStatus, Fix};
+        let (mark, color) = match c.status {
+            CheckStatus::Ok => ("✔", theme::OK),
+            CheckStatus::Warn => ("⚠", theme::GATE),
+            CheckStatus::Fail => ("✖", theme::DANGER),
+        };
+        let mut body = card()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(div().text_color(rgb(color)).child(mark))
+                    .child(div().font_weight(FontWeight::MEDIUM).child(c.title.clone()))
+                    .child(div().flex_1())
+                    .child(faint(c.id.clone())),
+            )
+            .child(muted(c.detail.clone()));
+
+        match &c.fix {
+            Fix::Deterministic => {
+                let id = c.id.clone();
+                body = body.child(
+                    button(SharedString::from(format!("doctor-fix-{}", c.id)), "Fix", theme::ACCENT, theme::ON_ACCENT)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.state.doctor_fix(id.clone());
+                            cx.notify();
+                        })),
+                );
+            }
+            Fix::AgentPrompt(prompt) => {
+                body = body
+                    .child(faint("Not auto-fixable — copy this to the workspace agent:"))
+                    .child(self.copy_block(&format!("doctor-copy-{}", c.id), prompt.clone(), cx));
+            }
+            Fix::None => {}
+        }
+        body
+    }
+
+    /// A selectable monospace block + copy button (Zed/github-style) for prompts
+    /// and commands the user runs elsewhere. See memory `zed-style-copy-block`.
+    fn copy_block(&self, id: &str, text: String, cx: &mut Context<Self>) -> impl IntoElement {
+        let to_copy = text.clone();
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .id(SharedString::from(id.to_string()))
+                    .p_2()
+                    .rounded_md()
+                    .bg(rgb(theme::PANEL))
+                    .border_1()
+                    .border_color(rgb(theme::BORDER))
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT))
+                    .child(text),
+            )
+            .child(
+                div().flex().flex_row().child(
+                    ghost(SharedString::from(format!("{id}-btn")), "Copy", theme::ACCENT).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(to_copy.clone()));
+                            this.state.note("Copied to clipboard");
+                            cx.notify();
+                        }),
+                    ),
+                ),
             )
     }
 

@@ -12,14 +12,25 @@
 use std::path::Path;
 
 use serde_json::Value;
-use warren_types::{is_outward, ApprovalRequest, TaskState};
+use warren_types::{is_outward, ApprovalRequest, McpServer, TaskState};
 
 use crate::error::{Error, Result};
 use crate::store::{new_task, WorkspaceStore};
 use crate::util::now;
 
+/// Text fields a human-edited `draft` is written back into for a wrapped-MCP
+/// send (best-effort, first match wins). See [`apply_draft`].
+const DRAFT_KEYS: &[&str] = &["message", "body", "text", "content"];
+
 /// Execute an approved actuator call. Returns a human-readable result summary.
-pub fn execute(store: &WorkspaceStore, repo_path: &Path, req: &ApprovalRequest) -> Result<String> {
+/// `servers` resolves `mcp:<server>.<tool>` actuators to their upstream launch
+/// config (empty for internal-only execution paths).
+pub fn execute(
+    store: &WorkspaceStore,
+    repo_path: &Path,
+    servers: &[McpServer],
+    req: &ApprovalRequest,
+) -> Result<String> {
     let result = match req.actuator.as_str() {
         "git.commit" => {
             store.export_text()?;
@@ -73,6 +84,26 @@ pub fn execute(store: &WorkspaceStore, repo_path: &Path, req: &ApprovalRequest) 
             }
             std::fs::write(&dest, content)?;
             format!("memory written: .agent/memory/{safe}")
+        }
+        name if name.starts_with("mcp:") => {
+            // A wrapped-MCP act tool: `mcp:<server>.<tool>`. Resolve the upstream
+            // server and make the real call by re-spawning it (the proxy that
+            // queued this is long gone). The human-edited draft is written back
+            // into the tool args (best-effort) before the call.
+            let rest = &name[4..];
+            let (server_id, tool) = rest.split_once('.').ok_or_else(|| {
+                Error::Invalid(format!("bad mcp actuator '{name}' (want mcp:<server>.<tool>)"))
+            })?;
+            let server = servers
+                .iter()
+                .find(|s| s.id == server_id)
+                .ok_or_else(|| Error::Invalid(format!("unknown mcp server '{server_id}'")))?;
+            let mut args = req.payload.clone();
+            if let Some(d) = req.draft.as_deref() {
+                apply_draft(&mut args, d);
+            }
+            let out = crate::mcp_client::call_tool(server, tool, &args)?;
+            format!("called {server_id}.{tool} → {out}")
         }
         name if is_outward(name) => {
             // Outward send. The human-edited draft is the source of truth for
@@ -132,6 +163,19 @@ fn append_line(path: &Path, line: &str) -> Result<()> {
 
 fn str_field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(|x| x.as_str())
+}
+
+/// Write the human-edited draft back into a tool-args object. Replaces the first
+/// existing text field among [`DRAFT_KEYS`]; if none exist, sets `text`. Best-
+/// effort — outward MCP tools vary, so this covers the common message-body case.
+fn apply_draft(args: &mut Value, draft: &str) {
+    if let Some(obj) = args.as_object_mut() {
+        if let Some(key) = DRAFT_KEYS.iter().find(|k| obj.contains_key(**k)) {
+            obj.insert((*key).to_string(), Value::String(draft.to_string()));
+        } else {
+            obj.insert("text".to_string(), Value::String(draft.to_string()));
+        }
+    }
 }
 
 /// Reject path traversal / absolute paths for memory writes.

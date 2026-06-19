@@ -11,10 +11,12 @@
 //! one-line outcome in [`AppState::status`] for the status bar, then reload the
 //! selected workspace so the next render reflects reality.
 
+use std::collections::BTreeMap;
+
 use warren_core::Engine;
 use warren_types::{
-    Agent, AgentKind, ApprovalRequest, Schedule, ScheduleSpec, SensorBinding, SensorKind, Task,
-    TaskState, Workspace,
+    Agent, AgentKind, ApprovalRequest, DoctorReport, McpServer, Schedule, ScheduleSpec,
+    SensorBinding, SensorKind, Task, TaskState, WrapPolicy, Workspace,
 };
 
 /// Which main pane is showing.
@@ -23,16 +25,20 @@ pub enum Pane {
     Approvals,
     Tasks,
     Schedules,
+    Mcp,
+    Doctor,
     Sensors,
     Health,
     Agents,
 }
 
 impl Pane {
-    pub const ALL: [Pane; 6] = [
+    pub const ALL: [Pane; 8] = [
         Pane::Approvals,
         Pane::Tasks,
         Pane::Schedules,
+        Pane::Mcp,
+        Pane::Doctor,
         Pane::Sensors,
         Pane::Health,
         Pane::Agents,
@@ -42,6 +48,8 @@ impl Pane {
             Pane::Approvals => "Approvals",
             Pane::Tasks => "Tasks",
             Pane::Schedules => "Schedules",
+            Pane::Mcp => "MCP servers",
+            Pane::Doctor => "Doctor",
             Pane::Sensors => "Sensors",
             Pane::Health => "Sync & Health",
             Pane::Agents => "Agents",
@@ -89,6 +97,10 @@ pub struct AppState {
     pub tasks: Vec<Task>,
     pub schedules: Vec<Schedule>,
     pub sensors: Vec<SensorBinding>,
+    /// Wrapped upstream MCP servers (the proxy gate) for the selected workspace.
+    pub mcp_servers: Vec<McpServer>,
+    /// Last doctor run for the selected workspace (None until "Run doctor").
+    pub doctor_report: Option<DoctorReport>,
 
     // Lightweight form/visibility toggles (the typed text lives in the view).
     pub workspace_form_open: bool,
@@ -98,6 +110,8 @@ pub struct AppState {
     pub schedule_cadence: Cadence,
     pub sensor_form_open: bool,
     pub sensor_kind: SensorKind,
+    /// Whether the add-MCP-server form is open.
+    pub mcp_form_open: bool,
     /// Whether the "Talk to warren" box is expanded (collapsed → header only).
     pub agent_box_open: bool,
     /// Approval whose draft is currently open in the shared editor, if any.
@@ -142,6 +156,8 @@ impl AppState {
             tasks: Vec::new(),
             schedules: Vec::new(),
             sensors: Vec::new(),
+            mcp_servers: Vec::new(),
+            doctor_report: None,
             workspace_form_open: false,
             task_form_open: false,
             task_checkpoint: false,
@@ -149,6 +165,7 @@ impl AppState {
             schedule_cadence: Cadence::EveryMinutes,
             sensor_form_open: false,
             sensor_kind: SensorKind::Discord,
+            mcp_form_open: false,
             agent_box_open: false,
             editing_draft_id: None,
             status: "Ready.".into(),
@@ -257,6 +274,10 @@ impl AppState {
             .current()
             .map(|w| w.sensors.clone())
             .unwrap_or_default();
+        self.mcp_servers = self
+            .current()
+            .map(|w| w.mcp_servers.clone())
+            .unwrap_or_default();
     }
 
     pub fn note(&mut self, msg: impl Into<String>) {
@@ -314,6 +335,11 @@ impl AppState {
     }
 
     pub fn reject(&mut self, id: String) {
+        self.reject_with(id, None)
+    }
+
+    /// Reject with optional feedback surfaced back to the agent (F11).
+    pub fn reject_with(&mut self, id: String, feedback: Option<String>) {
         let ws = match self.require_ws() {
             Ok(w) => w,
             Err(e) => return self.fail(e),
@@ -322,7 +348,7 @@ impl AppState {
             self.editing_draft_id = None;
         }
         self.act(move |eng| {
-            eng.reject(&ws, &id)?;
+            eng.reject(&ws, &id, feedback)?;
             Ok(format!("Rejected {id}"))
         });
     }
@@ -662,6 +688,92 @@ impl AppState {
             Ok(_) => self.note(format!("Opened {path} in file manager")),
             Err(e) => self.fail(format!("could not open file manager (`{opener}`): {e}")),
         }
+    }
+
+    // ---- wrapped MCP servers (the proxy gate) --------------------------
+
+    /// Register an upstream MCP server and (optionally) classify its gated tools.
+    /// `approval_tools_csv` is a comma-separated tool list; empty = none yet.
+    pub fn add_mcp_server(&mut self, id: String, command: String, approval_tools_csv: String) {
+        let ws = match self.require_ws() {
+            Ok(w) => w,
+            Err(e) => return self.fail(e),
+        };
+        let id = id.trim().to_string();
+        let command = command.trim().to_string();
+        if id.is_empty() || command.is_empty() {
+            return self.fail("mcp server needs an id and a command");
+        }
+        let approval_tools: Vec<String> = approval_tools_csv
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        self.act(move |eng| {
+            eng.add_mcp_server(
+                &ws,
+                McpServer {
+                    id: id.clone(),
+                    command,
+                    args: Vec::new(),
+                    env: BTreeMap::new(),
+                    wrap: WrapPolicy {
+                        approval_tools,
+                        read_tools: warren_types::ReadTools::Rest,
+                        scope: serde_json::Value::Null,
+                    },
+                },
+            )?;
+            Ok(format!("Registered MCP server '{id}' (.mcp.json regenerated)"))
+        });
+        if !self.status_is_error {
+            self.mcp_form_open = false;
+        }
+    }
+
+    pub fn remove_mcp_server(&mut self, id: String) {
+        let ws = match self.require_ws() {
+            Ok(w) => w,
+            Err(e) => return self.fail(e),
+        };
+        self.act(move |eng| {
+            eng.remove_mcp_server(&ws, &id)?;
+            Ok(format!("Removed MCP server '{id}'"))
+        });
+    }
+
+    // ---- doctor (F12) ---------------------------------------------------
+
+    /// Run the workspace doctor and stash the report for rendering.
+    pub fn run_doctor(&mut self) {
+        let ws = match self.require_ws() {
+            Ok(w) => w,
+            Err(e) => return self.fail(e),
+        };
+        match self.engine.doctor(&ws) {
+            Ok(report) => {
+                let fails = report.checks.iter().filter(|c| {
+                    matches!(c.status, warren_types::CheckStatus::Fail)
+                }).count();
+                self.doctor_report = Some(report);
+                self.note(format!("Doctor: {fails} failing check(s)"));
+            }
+            Err(e) => self.fail(e.to_string()),
+        }
+    }
+
+    /// Apply a deterministic doctor fix, then re-run doctor.
+    pub fn doctor_fix(&mut self, check_id: String) {
+        let ws = match self.require_ws() {
+            Ok(w) => w,
+            Err(e) => return self.fail(e),
+        };
+        match self.engine.doctor_fix(&ws, &check_id) {
+            Ok(msg) => self.note(msg),
+            Err(e) => self.fail(e.to_string()),
+        }
+        self.reload();
+        self.run_doctor();
     }
 }
 

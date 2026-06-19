@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use warren_types::{Agent, AgentKind, ApprovalPolicy, SensorBinding, Workspace};
+use warren_types::{Agent, AgentKind, ApprovalPolicy, McpServer, SensorBinding, WrapPolicy, Workspace};
 
 use crate::error::{Error, Result};
 use crate::store::WorkspaceStore;
@@ -128,6 +128,7 @@ impl Registry {
             repo_path: repo_path.to_string_lossy().to_string(),
             agent_ref,
             sensors: Vec::new(),
+            mcp_servers: Vec::new(),
             approval_policy: ApprovalPolicy::default(),
             git_remote: git_remote.clone(),
         };
@@ -162,10 +163,82 @@ impl Registry {
     }
 
     /// Bind a sensor to a workspace (F2). Scope decides exactly what it observes.
+    /// Deprecated; prefer [`Registry::add_mcp_server`].
     pub fn add_sensor(&mut self, id: &str, binding: SensorBinding) -> Result<()> {
         let ws = self.get_mut(id)?;
         ws.sensors.push(binding);
         self.save()
+    }
+
+    // ---- wrapped MCP servers (the proxy gate) --------------------------
+
+    /// Register an upstream MCP server warren will front via the proxy. The
+    /// workspace `.mcp.json` is regenerated so the agent reaches it only through
+    /// `warren-mcp proxy <id>`. See `docs/engineering/mcp-proxy.md`.
+    pub fn add_mcp_server(&mut self, ws_id: &str, server: McpServer) -> Result<()> {
+        if server.id.trim().is_empty() {
+            return Err(Error::Invalid("mcp server id is empty".into()));
+        }
+        if server.id == "warren" {
+            return Err(Error::Invalid("'warren' is reserved for the core server".into()));
+        }
+        let ws = self.get_mut(ws_id)?;
+        if ws.mcp_servers.iter().any(|s| s.id == server.id) {
+            return Err(Error::Invalid(format!(
+                "mcp server '{}' already registered",
+                server.id
+            )));
+        }
+        ws.mcp_servers.push(server);
+        self.save()?;
+        self.regenerate_mcp_json(ws_id)
+    }
+
+    /// Replace a registered server's wrap policy (scope + which tools gate).
+    pub fn set_mcp_wrap(&mut self, ws_id: &str, server_id: &str, wrap: WrapPolicy) -> Result<()> {
+        let ws = self.get_mut(ws_id)?;
+        let s = ws
+            .mcp_servers
+            .iter_mut()
+            .find(|s| s.id == server_id)
+            .ok_or_else(|| Error::Invalid(format!("unknown mcp server '{server_id}'")))?;
+        s.wrap = wrap;
+        self.save()?;
+        self.regenerate_mcp_json(ws_id)
+    }
+
+    /// Remove a registered server + its `.mcp.json` proxy entry.
+    pub fn remove_mcp_server(&mut self, ws_id: &str, server_id: &str) -> Result<()> {
+        let ws = self.get_mut(ws_id)?;
+        let before = ws.mcp_servers.len();
+        ws.mcp_servers.retain(|s| s.id != server_id);
+        if ws.mcp_servers.len() == before {
+            return Err(Error::Invalid(format!("unknown mcp server '{server_id}'")));
+        }
+        self.save()?;
+        self.regenerate_mcp_json(ws_id)
+    }
+
+    /// Resolve one registered MCP server's launch config.
+    pub fn mcp_server(&self, ws_id: &str, server_id: &str) -> Result<McpServer> {
+        self.get(ws_id)?
+            .mcp_servers
+            .iter()
+            .find(|s| s.id == server_id)
+            .cloned()
+            .ok_or_else(|| Error::Invalid(format!("unknown mcp server '{server_id}'")))
+    }
+
+    /// Rewrite `<repo>/.mcp.json` from the workspace's current server set:
+    /// always the `warren` core entry plus one `proxy <id>` entry per server.
+    pub fn regenerate_mcp_json(&self, ws_id: &str) -> Result<()> {
+        let ws = self.get(ws_id)?;
+        let json = mcp_json(ws);
+        std::fs::write(
+            Path::new(&ws.repo_path).join(".mcp.json"),
+            format!("{}\n", serde_json::to_string_pretty(&json)?),
+        )?;
+        Ok(())
     }
 
     // ---- agents ---------------------------------------------------------
@@ -333,23 +406,40 @@ fn scaffold_workspace(repo_path: &Path, ws: &Workspace) -> Result<()> {
     write_if_absent(&repo_path.join("AGENT.md"), "See AGENTS.md.\n")?;
     write_if_absent(&repo_path.join("CLAUDE.md"), "See AGENTS.md.\n")?;
 
-    // Wire the per-workspace warren MCP server. Portable on purpose: only the
-    // workspace id is baked in (machine-local `$WARREN_HOME` is inherited from
-    // the launching process, like the rest of warren), so this file is safe to
-    // commit and sync across machines.
-    let mcp = serde_json::json!({
-        "mcpServers": {
-            "warren": {
-                "command": "warren-mcp",
-                "env": { "WARREN_WORKSPACE": ws.id }
-            }
-        }
-    });
+    // Wire the per-workspace warren MCP server (+ any proxied upstreams).
+    // Portable on purpose: only ids are baked in (machine-local `$WARREN_HOME` and
+    // the upstream launch config stay in the registry, never the repo), so this
+    // file is safe to commit and sync across machines.
     write_if_absent(
         &repo_path.join(".mcp.json"),
-        &format!("{}\n", serde_json::to_string_pretty(&mcp)?),
+        &format!("{}\n", serde_json::to_string_pretty(&mcp_json(ws))?),
     )?;
     Ok(())
+}
+
+/// Build the `.mcp.json` contents for a workspace: the `warren` core server plus
+/// one `warren-mcp proxy <id>` entry per registered upstream MCP server. The agent
+/// reaches every comms MCP only through warren (invariant 6).
+fn mcp_json(ws: &Workspace) -> serde_json::Value {
+    let mut servers = serde_json::Map::new();
+    servers.insert(
+        "warren".to_string(),
+        serde_json::json!({
+            "command": "warren-mcp",
+            "env": { "WARREN_WORKSPACE": ws.id }
+        }),
+    );
+    for s in &ws.mcp_servers {
+        servers.insert(
+            s.id.clone(),
+            serde_json::json!({
+                "command": "warren-mcp",
+                "args": ["proxy", s.id],
+                "env": { "WARREN_WORKSPACE": ws.id }
+            }),
+        );
+    }
+    serde_json::json!({ "mcpServers": servers })
 }
 
 fn write_if_absent(path: &Path, contents: &str) -> Result<()> {

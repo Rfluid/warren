@@ -1,0 +1,332 @@
+//! Workspace doctor — "is this a well-formed warren workspace?"
+//!
+//! Each [`DoctorCheck`] reports a status + how to resolve it: a deterministic fix
+//! warren can apply ([`fix`]), or a ready agent prompt the human pastes to the
+//! workspace agent (which runs `doctor_fix` over MCP). Every workspace-setup
+//! feature must add a check here (conventions invariant 7). See
+//! `docs/engineering/doctor.md`.
+
+use std::path::Path;
+
+use serde_json::Value;
+use warren_types::{CheckStatus, DoctorCheck, DoctorReport, Fix, Severity, Workspace};
+
+use crate::error::{Error, Result};
+use crate::registry::Registry;
+
+/// Run every check against a workspace.
+pub fn run(reg: &Registry, ws_id: &str) -> Result<DoctorReport> {
+    let ws = reg.get(ws_id)?;
+    let repo = Path::new(&ws.repo_path);
+    let mut checks = vec![
+        check_entrypoints(repo),
+        check_gitignore(repo),
+        check_state_dir(repo),
+    ];
+    let mcp = read_mcp_json(repo);
+    checks.push(check_warren_entry(ws, &mcp));
+    checks.push(check_proxy_entries(ws, &mcp));
+    checks.extend(check_unwrapped_outward(ws));
+    checks.extend(check_upstream_on_path(ws));
+    Ok(DoctorReport {
+        workspace: ws_id.to_string(),
+        checks,
+    })
+}
+
+/// Apply a deterministic fix by check id. Errors for non-deterministic checks.
+pub fn fix(reg: &Registry, ws_id: &str, check_id: &str) -> Result<String> {
+    let ws = reg.get(ws_id)?;
+    let repo = Path::new(&ws.repo_path);
+    match check_id {
+        "contract.entrypoints" => {
+            let mut made = Vec::new();
+            for (name, body) in entrypoint_defaults(ws) {
+                let p = repo.join(&name);
+                if !p.exists() {
+                    std::fs::write(&p, body)?;
+                    made.push(name);
+                }
+            }
+            Ok(if made.is_empty() {
+                "entrypoints already present".into()
+            } else {
+                format!("created {}", made.join(", "))
+            })
+        }
+        "git.ignore-secrets" => {
+            let path = repo.join(".gitignore");
+            let mut content = std::fs::read_to_string(&path).unwrap_or_default();
+            let mut added = Vec::new();
+            for line in [".warren/", "credentials/"] {
+                if !content.lines().any(|l| l.trim() == line) {
+                    if !content.is_empty() && !content.ends_with('\n') {
+                        content.push('\n');
+                    }
+                    content.push_str(line);
+                    content.push('\n');
+                    added.push(line);
+                }
+            }
+            std::fs::write(&path, content)?;
+            Ok(if added.is_empty() {
+                ".gitignore already covers secrets".into()
+            } else {
+                format!("added to .gitignore: {}", added.join(", "))
+            })
+        }
+        "store.state-dir" => {
+            std::fs::create_dir_all(repo.join("state"))?;
+            Ok("created state/".into())
+        }
+        "mcp.warren-entry" | "mcp.proxy-entries-match-registry" => {
+            reg.regenerate_mcp_json(ws_id)?;
+            Ok("regenerated .mcp.json from the registry".into())
+        }
+        other => Err(Error::Invalid(format!(
+            "check '{other}' has no deterministic fix (resolve via the agent prompt)"
+        ))),
+    }
+}
+
+// ---- individual checks --------------------------------------------------
+
+fn check_entrypoints(repo: &Path) -> DoctorCheck {
+    let missing: Vec<&str> = ["AGENTS.md", "AGENT.md", "CLAUDE.md"]
+        .into_iter()
+        .filter(|f| !repo.join(f).exists())
+        .collect();
+    mk(
+        "contract.entrypoints",
+        "Agent entrypoints present (AGENTS.md / AGENT.md / CLAUDE.md)",
+        Severity::Warn,
+        missing.is_empty(),
+        if missing.is_empty() {
+            "all present".into()
+        } else {
+            format!("missing: {}", missing.join(", "))
+        },
+        Fix::Deterministic,
+    )
+}
+
+fn check_gitignore(repo: &Path) -> DoctorCheck {
+    let content = std::fs::read_to_string(repo.join(".gitignore")).unwrap_or_default();
+    let missing: Vec<&str> = [".warren/", "credentials/"]
+        .into_iter()
+        .filter(|l| !content.lines().any(|x| x.trim() == *l))
+        .collect();
+    mk(
+        "git.ignore-secrets",
+        "Secrets + working state gitignored (.warren/, credentials/)",
+        Severity::Error,
+        missing.is_empty(),
+        if missing.is_empty() {
+            "covered".into()
+        } else {
+            format!("missing .gitignore entries: {}", missing.join(", "))
+        },
+        Fix::Deterministic,
+    )
+}
+
+fn check_state_dir(repo: &Path) -> DoctorCheck {
+    let ok = repo.join("state").is_dir();
+    mk(
+        "store.state-dir",
+        "Durable text-state dir exists (state/)",
+        Severity::Warn,
+        ok,
+        if ok {
+            "present".into()
+        } else {
+            "state/ is missing (durable export target)".into()
+        },
+        Fix::Deterministic,
+    )
+}
+
+fn check_warren_entry(ws: &Workspace, mcp: &Option<Value>) -> DoctorCheck {
+    let ok = mcp
+        .as_ref()
+        .and_then(|m| m.pointer("/mcpServers/warren/env/WARREN_WORKSPACE"))
+        .and_then(Value::as_str)
+        == Some(ws.id.as_str());
+    mk(
+        "mcp.warren-entry",
+        "`.mcp.json` wires the warren server with the right workspace",
+        Severity::Error,
+        ok,
+        if ok {
+            "warren entry correct".into()
+        } else {
+            "missing/incorrect `warren` server entry (WARREN_WORKSPACE mismatch)".into()
+        },
+        Fix::Deterministic,
+    )
+}
+
+fn check_proxy_entries(ws: &Workspace, mcp: &Option<Value>) -> DoctorCheck {
+    let servers = mcp
+        .as_ref()
+        .and_then(|m| m.get("mcpServers"))
+        .and_then(Value::as_object);
+    let mut problems = Vec::new();
+    match servers {
+        None => problems.push("`.mcp.json` has no mcpServers".to_string()),
+        Some(map) => {
+            // Every registered server must have a proxy entry.
+            for s in &ws.mcp_servers {
+                match map.get(&s.id) {
+                    None => problems.push(format!("'{}' registered but not in .mcp.json", s.id)),
+                    Some(entry) => {
+                        let proxied = entry
+                            .pointer("/args/0")
+                            .and_then(Value::as_str)
+                            == Some("proxy");
+                        if !proxied {
+                            problems.push(format!("'{}' entry does not use `proxy` mode", s.id));
+                        }
+                    }
+                }
+            }
+            // Any non-warren entry that isn't a registered server bypasses the gate.
+            for key in map.keys() {
+                if key != "warren" && !ws.mcp_servers.iter().any(|s| &s.id == key) {
+                    problems.push(format!(
+                        "'{key}' in .mcp.json is not a registered warren-proxied server (gate/scope bypass)"
+                    ));
+                }
+            }
+        }
+    }
+    mk(
+        "mcp.proxy-entries-match-registry",
+        "Comms MCPs are reached only through the warren proxy",
+        Severity::Error,
+        problems.is_empty(),
+        if problems.is_empty() {
+            "all servers proxied; no direct entries".into()
+        } else {
+            problems.join("; ")
+        },
+        Fix::Deterministic,
+    )
+}
+
+fn check_unwrapped_outward(ws: &Workspace) -> Vec<DoctorCheck> {
+    let mut out = Vec::new();
+    for s in &ws.mcp_servers {
+        let ungated = s.wrap.approval_tools.is_empty();
+        if ungated {
+            out.push(mk(
+                &format!("mcp.no-unwrapped-outward.{}", s.id),
+                &format!("Server '{}' has classified outward tools", s.id),
+                Severity::Warn,
+                false,
+                format!(
+                    "'{}' has no approval_tools — every tool passes through ungated. \
+                     Classify its outward (send/edit/delete) tools.",
+                    s.id
+                ),
+                Fix::AgentPrompt(format!(
+                    "Use the warren MCP tools to inspect server '{srv}' and classify its tools. \
+                     List '{srv}'s tools, decide which act outward (send/reply/edit/delete/transition), \
+                     and set them as approval_tools so they pass the human gate. Then run doctor_check \
+                     to confirm `mcp.no-unwrapped-outward.{srv}` is resolved.",
+                    srv = s.id
+                )),
+            ));
+        }
+    }
+    out
+}
+
+fn check_upstream_on_path(ws: &Workspace) -> Vec<DoctorCheck> {
+    let mut out = Vec::new();
+    for s in &ws.mcp_servers {
+        let ok = command_resolves(&s.command);
+        out.push(mk(
+            &format!("mcp.upstream-on-path.{}", s.id),
+            &format!("Upstream command for '{}' resolves", s.id),
+            Severity::Error,
+            ok,
+            if ok {
+                format!("`{}` found", s.command)
+            } else {
+                format!("`{}` not found on PATH", s.command)
+            },
+            if ok {
+                Fix::None
+            } else {
+                Fix::AgentPrompt(format!(
+                    "The MCP server '{}' launches `{}`, which is not on PATH. Install it (or fix the \
+                     registered command), then run doctor_check to confirm.",
+                    s.id, s.command
+                ))
+            },
+        ));
+    }
+    out
+}
+
+// ---- helpers ------------------------------------------------------------
+
+fn read_mcp_json(repo: &Path) -> Option<Value> {
+    let data = std::fs::read_to_string(repo.join(".mcp.json")).ok()?;
+    serde_json::from_str(&data).ok()
+}
+
+/// Does `cmd` resolve to an executable? Absolute/relative path → check it exists;
+/// bare name → search `$PATH`.
+fn command_resolves(cmd: &str) -> bool {
+    if cmd.contains('/') {
+        return Path::new(cmd).exists();
+    }
+    let Ok(path) = std::env::var("PATH") else {
+        return false;
+    };
+    std::env::split_paths(&path).any(|dir| dir.join(cmd).exists())
+}
+
+fn entrypoint_defaults(ws: &Workspace) -> Vec<(String, String)> {
+    vec![
+        (
+            "AGENTS.md".to_string(),
+            format!(
+                "# {} — warren workspace\n\nThis folder is a warren workspace (isolation boundary).\n\
+                 The `warren` MCP server (`.mcp.json`) scopes you to THIS workspace; comms MCPs are\n\
+                 reached only through the warren proxy. Propose actuator calls; the human approves.\n",
+                ws.display_name
+            ),
+        ),
+        ("AGENT.md".to_string(), "See AGENTS.md.\n".to_string()),
+        ("CLAUDE.md".to_string(), "See AGENTS.md.\n".to_string()),
+    ]
+}
+
+#[allow(clippy::too_many_arguments)]
+fn mk(
+    id: &str,
+    title: &str,
+    severity: Severity,
+    ok: bool,
+    detail: String,
+    fix: Fix,
+) -> DoctorCheck {
+    let status = if ok {
+        CheckStatus::Ok
+    } else if severity == Severity::Error {
+        CheckStatus::Fail
+    } else {
+        CheckStatus::Warn
+    };
+    DoctorCheck {
+        id: id.to_string(),
+        title: title.to_string(),
+        severity,
+        status,
+        detail,
+        fix: if ok { Fix::None } else { fix },
+    }
+}
