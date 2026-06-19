@@ -63,6 +63,27 @@ enum Command {
     Tick { workspace: String },
     /// Run the workspace agent once with an ad-hoc prompt (F6).
     Run { workspace: String, prompt: String },
+    /// Inspect / kill the live (tmux) agent sessions schedules spawn.
+    #[command(subcommand)]
+    Session(SessionCmd),
+}
+
+#[derive(Subcommand)]
+enum SessionCmd {
+    /// List live agent sessions (tmux) in a workspace.
+    List { workspace: String },
+    /// Kill one session by tmux name or Claude session id. The Claude Code
+    /// transcript persists (resume later with `claude -r <id>`).
+    Kill { workspace: String, target: String },
+    /// Kill idle sessions: no client attached and no activity for a while.
+    KillIdle {
+        workspace: String,
+        /// Idle threshold in minutes.
+        #[arg(long, default_value_t = 30)]
+        idle_minutes: i64,
+    },
+    /// Kill all live sessions in a workspace (transcripts persist).
+    KillAll { workspace: String },
 }
 
 #[derive(Subcommand)]
@@ -351,9 +372,16 @@ fn main() -> Result<()> {
                 println!("no schedules due");
             }
             for (s, r) in fired {
-                println!("ran {} ({}) → success={}", s.name, s.id, r.success);
+                let status = if r.success { "launched" } else { "FAILED to launch" };
+                println!("{status} {} ({})", s.name, s.id);
                 if let Some(sid) = &r.session_id {
-                    println!("  session {sid} — resume: claude -r {sid} (in the workspace folder)");
+                    println!("  resume: claude -r {sid} (in the workspace folder)");
+                }
+                if let Some(t) = &r.tmux_session {
+                    println!("  live:   tmux attach -t {t}");
+                }
+                if !r.success && !r.stderr.trim().is_empty() {
+                    eprintln!("  error:  {}", r.stderr.trim());
                 }
             }
         }
@@ -370,8 +398,69 @@ fn main() -> Result<()> {
                 anyhow::bail!("agent run failed");
             }
         }
+        Command::Session(c) => session(&eng, c)?,
     }
     Ok(())
+}
+
+fn session(eng: &Engine, c: SessionCmd) -> Result<()> {
+    match c {
+        SessionCmd::List { workspace } => {
+            let list = eng.list_sessions(&workspace)?;
+            if list.is_empty() {
+                println!("no live sessions");
+            }
+            let at = now_secs();
+            for s in list {
+                let attached = if s.attached { "attached" } else { "idle" };
+                println!(
+                    "{:<48} {:>8} ({}m since activity)  resume: claude -r {}",
+                    s.name,
+                    attached,
+                    s.idle_secs(at) / 60,
+                    s.session_id,
+                );
+            }
+        }
+        SessionCmd::Kill { workspace, target } => {
+            let s = eng.kill_session(&workspace, &target)?;
+            println!(
+                "killed {} — Claude session preserved: claude -r {}",
+                s.name, s.session_id
+            );
+        }
+        SessionCmd::KillIdle {
+            workspace,
+            idle_minutes,
+        } => {
+            let killed = eng.kill_idle_sessions(&workspace, idle_minutes * 60)?;
+            if killed.is_empty() {
+                println!("no idle sessions");
+            }
+            for s in &killed {
+                println!("killed {} — resume: claude -r {}", s.name, s.session_id);
+            }
+        }
+        SessionCmd::KillAll { workspace } => {
+            let killed = eng.kill_all_sessions(&workspace)?;
+            if killed.is_empty() {
+                println!("no live sessions");
+            }
+            for s in &killed {
+                println!("killed {} — resume: claude -r {}", s.name, s.session_id);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Current time in epoch seconds (for idle reporting).
+fn now_secs() -> i64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 fn workspace(eng: &mut Engine, c: WorkspaceCmd) -> Result<()> {

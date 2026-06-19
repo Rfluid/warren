@@ -27,6 +27,7 @@ pub mod registry;
 pub mod runner;
 pub mod scheduler;
 pub mod sensors;
+pub mod sessions;
 pub mod store;
 pub mod sync;
 mod util;

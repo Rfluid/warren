@@ -7,6 +7,7 @@ last_verified: 2026-06-19
 source_refs:
   - path: crates/warren-cli/src/main.rs
   - path: crates/warren-core/src/runner.rs
+  - path: crates/warren-core/src/sessions.rs
   - path: crates/warren-ui/src/app/state.rs
 owner: "@rfluid"
 tags: [manuals, cli, agent, scheduler]
@@ -61,19 +62,75 @@ Run one scheduler tick: fire every schedule that is **due now**.
 
 ```bash
 warren tick work
-# ran nightly-deps (sch_01HX…) → success=true
-#   session 5f3c… — resume: claude -r 5f3c… (in the workspace folder)
+# launched nightly-deps (sch_01HX…)
+#   resume: claude -r 5f3c… (in the workspace folder)
+#   live:   tmux attach -t warren-work-5f3c…
 # (or) no schedules due
 ```
 
-Each due schedule runs the agent with the schedule's command as its prompt
-(same mechanics as `run`). Warren has **no daemon** — nothing fires unless you
-tick. For unattended operation, wire `tick` to a scheduler you own:
+Warren has **no daemon** — nothing fires unless you tick. For unattended
+operation, wire `tick` to a scheduler you own:
 
 ```cron
 # every 15 minutes, tick the work workspace
 */15 * * * * /home/me/.local/bin/warren tick work >> ~/warren-tick.log 2>&1
 ```
+
+### Schedules launch interactively + detached (tmux)
+
+Unlike `warren run` (headless `-p`), each due schedule is launched **interactive
+and detached** in its own `tmux` session:
+
+```
+tmux new-session -d -s warren-<workspace>-<uuid> -c <workspace> \
+  <agent-command> --session-id <uuid> --name <schedule> "<prompt>"
+```
+
+This matters because Claude Code **excludes headless `-p` runs from the
+`claude --resume` picker**. By launching without `-p` (prompt as the positional
+argument), the scheduled run is recorded as a normal interactive session that
+*does* show up in `claude --resume` — while tmux supplies the PTY the TUI needs
+and keeps the session alive after `tick` exits ("fire and forget").
+
+The agent runs inside your **login shell** (`$SHELL -lic`), so the detached
+session inherits your full environment — `PATH` to `warren-mcp`, hook tools
+(e.g. `rtk`), `node`, version managers, etc. Without this a schedule launched
+from a desktop-spawned `warren-ui` would see a bare `PATH` (`/usr/bin:/bin`) and
+fail to find anything under `~/.local/bin`, nvm/pyenv, and so on. Set
+`WARREN_LOGIN_SHELL=0` to launch the agent command unchanged.
+
+Requirements & caveats:
+
+- **`tmux` must be installed** wherever `tick` runs (incl. cron/systemd).
+- The workspace folder must already be **trusted** by Claude (run it once
+  interactively there first), or the detached TUI will block on the trust prompt.
+  Pass `--arg --dangerously-skip-permissions` on the schedule to bypass the
+  permission gate if that fits your trust model.
+- Interactive sessions **do not exit on their own** — after finishing the task
+  they sit at the prompt. They accumulate until you stop them; manage them with
+  `warren session` (below).
+
+## `warren session <list|kill|kill-idle|kill-all> <workspace>`
+
+Inspect and stop the live tmux sessions schedules spawn. **Killing a session
+never loses the conversation** — Claude Code writes the transcript incrementally,
+so the session stays resumable with `claude -r <id>` after the process is gone.
+
+```bash
+warren session list work
+# warren-work-5f3c…   idle (12m since activity)  resume: claude -r 5f3c…
+
+warren session kill work 5f3c…              # by Claude session id or tmux name
+warren session kill-idle work --idle-minutes 30   # unattached + quiet ≥ 30m
+warren session kill-all work
+```
+
+- `list` shows each live session, whether a client is attached, minutes since
+  last activity, and the `claude -r <id>` resume hint.
+- `kill` takes either the Claude **session id** or the full **tmux name**.
+- `kill-idle` stops sessions with no attached client and no activity for at least
+  `--idle-minutes` (default 30) — i.e. runs that finished and are idling.
+- Attach to watch/continue one live: `tmux attach -t warren-<workspace>-<uuid>`.
 
 ## Agent command resolution & multi-subscription
 

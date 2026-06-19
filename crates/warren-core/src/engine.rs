@@ -19,6 +19,7 @@ use crate::memory::{MemoryHit, MemoryIndex};
 use crate::registry::Registry;
 use crate::runner::{self, RunResult};
 use crate::scheduler;
+use crate::sessions;
 use crate::store::{new_task, WorkspaceStore};
 use crate::util::now;
 
@@ -332,8 +333,10 @@ impl Engine {
         let mut fired = Vec::new();
         for mut s in scheduler::due(&store, None)? {
             // Name the session after the schedule so it's recognizable in
-            // Claude's `/resume` picker and the run audit.
-            let result = runner::run_agent(&workspace, &command, kind, &s.name, &s.command)?;
+            // Claude's `/resume` picker and the run audit. Detached + interactive
+            // (tmux) so the spawned session is resumable + picker-visible.
+            let result =
+                runner::spawn_detached(&workspace, &command, kind, &s.name, &s.command, &s.args)?;
             s.last_run = Some(now());
             store.upsert_schedule(&s)?;
             fired.push((s, result));
@@ -348,7 +351,55 @@ impl Engine {
         let workspace = self.registry.get(ws)?.clone();
         let command = self.registry.agent_command(&workspace);
         let kind = self.registry.agent_kind(&workspace);
-        runner::run_agent(&workspace, &command, kind, "manual run", prompt)
+        runner::run_agent(&workspace, &command, kind, "manual run", prompt, &[])
+    }
+
+    // ---- spawned sessions (tmux) ---------------------------------------
+
+    /// List the live agent sessions (detached tmux) warren launched for a
+    /// workspace. Each maps to a resumable Claude session (`claude -r <id>`).
+    pub fn list_sessions(&self, ws: &str) -> Result<Vec<sessions::Session>> {
+        self.registry.get(ws)?;
+        sessions::list(Some(ws))
+    }
+
+    /// Kill one live session by its tmux name or its Claude session id. The
+    /// Claude Code transcript persists, so it stays resumable afterwards.
+    pub fn kill_session(&self, ws: &str, target: &str) -> Result<sessions::Session> {
+        self.registry.get(ws)?;
+        let found = sessions::list(Some(ws))?
+            .into_iter()
+            .find(|s| s.name == target || s.session_id == target)
+            .ok_or_else(|| Error::Invalid(format!("no live session `{target}` in workspace {ws}")))?;
+        sessions::kill(&found.name)?;
+        Ok(found)
+    }
+
+    /// Kill sessions idle for at least `idle_secs` (no client attached and no
+    /// recent activity). Returns the killed sessions; transcripts persist.
+    pub fn kill_idle_sessions(&self, ws: &str, idle_secs: i64) -> Result<Vec<sessions::Session>> {
+        self.registry.get(ws)?;
+        let at = now();
+        let mut killed = Vec::new();
+        for s in sessions::list(Some(ws))? {
+            if s.is_idle(at, idle_secs) {
+                sessions::kill(&s.name)?;
+                killed.push(s);
+            }
+        }
+        Ok(killed)
+    }
+
+    /// Kill every live session in a workspace. Returns the killed sessions;
+    /// transcripts persist (resumable with `claude -r <id>`).
+    pub fn kill_all_sessions(&self, ws: &str) -> Result<Vec<sessions::Session>> {
+        self.registry.get(ws)?;
+        let mut killed = Vec::new();
+        for s in sessions::list(Some(ws))? {
+            sessions::kill(&s.name)?;
+            killed.push(s);
+        }
+        Ok(killed)
     }
 
     // ---- sync (F8) ------------------------------------------------------
