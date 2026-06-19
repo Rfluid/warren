@@ -1405,39 +1405,12 @@ impl Warren {
             .child(section_title("New schedule"))
             .child(field("Name", &self.sched_name))
             .child(field("Command", &self.sched_command))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap_2()
-                    .child(
-                        ghost(
-                            "cad-every",
-                            "Every N minutes",
-                            if every { theme::ACCENT } else { theme::MUTED },
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.state.schedule_cadence = Cadence::EveryMinutes;
-                            cx.notify();
-                        })),
-                    )
-                    .child(
-                        ghost(
-                            "cad-daily",
-                            "Daily at",
-                            if every { theme::MUTED } else { theme::ACCENT },
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.state.schedule_cadence = Cadence::DailyAt;
-                            cx.notify();
-                        })),
-                    )
-                    .child(if every {
-                        field("Minutes", &self.sched_every)
-                    } else {
-                        field("HH:MM (UTC)", &self.sched_daily)
-                    }),
-            )
+            .child(self.render_cadence_picker(cx))
+            .child(if every {
+                self.cadence_value_field("Run every", &self.sched_every, "minutes")
+            } else {
+                self.cadence_value_field("Time of day", &self.sched_daily, "24-hour clock, UTC")
+            })
             .child(
                 div()
                     .flex()
@@ -1469,6 +1442,79 @@ impl Warren {
                             },
                         )),
                     ),
+            )
+    }
+
+    /// Segmented toggle for the schedule cadence (filled selected pill).
+    fn render_cadence_picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let every = self.state.schedule_cadence == Cadence::EveryMinutes;
+        let seg = |id: &'static str,
+                   label: &'static str,
+                   active: bool,
+                   cadence: Cadence,
+                   cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .flex_1()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .px_3()
+                .py_1()
+                .rounded_md()
+                .cursor_pointer()
+                .text_sm()
+                .bg(rgb(if active { theme::ACCENT } else { theme::PANEL }))
+                .text_color(rgb(if active { theme::ON_ACCENT } else { theme::MUTED }))
+                .when(!active, |s| s.hover(|s| s.bg(rgb(theme::PANEL_HOVER))))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.state.schedule_cadence = cadence;
+                    cx.notify();
+                }))
+                .child(label)
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(faint("Cadence"))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_1()
+                    .p(px(2.))
+                    .rounded_md()
+                    .bg(rgb(theme::PANEL))
+                    .border_1()
+                    .border_color(rgb(theme::BORDER))
+                    .child(seg(
+                        "cad-every",
+                        "Every N minutes",
+                        every,
+                        Cadence::EveryMinutes,
+                        cx,
+                    ))
+                    .child(seg("cad-daily", "Daily at", !every, Cadence::DailyAt, cx)),
+            )
+    }
+
+    /// A labelled, width-capped value field with a trailing unit/hint.
+    fn cadence_value_field(&self, label: &str, input: &Entity<TextInput>, suffix: &str) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(faint(label.to_string()))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(div().w(px(140.)).child(input.clone()))
+                    .child(muted(suffix.to_string())),
             )
     }
 
