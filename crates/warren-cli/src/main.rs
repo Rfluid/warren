@@ -348,6 +348,9 @@ fn main() -> Result<()> {
             }
             for (s, r) in fired {
                 println!("ran {} ({}) → success={}", s.name, s.id, r.success);
+                if let Some(sid) = &r.session_id {
+                    println!("  session {sid} — resume: claude -r {sid} (in the workspace folder)");
+                }
             }
         }
         Command::Run { workspace, prompt } => {
@@ -355,6 +358,9 @@ fn main() -> Result<()> {
             print!("{}", r.stdout);
             if !r.stderr.is_empty() {
                 eprint!("{}", r.stderr);
+            }
+            if let Some(sid) = &r.session_id {
+                eprintln!("session {sid} — resume: claude -r {sid} (in the workspace folder)");
             }
             if !r.success {
                 anyhow::bail!("agent run failed");
