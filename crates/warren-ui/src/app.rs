@@ -91,6 +91,10 @@ struct Warren {
     agent_name: Entity<TextInput>,
     agent_command: Entity<TextInput>,
 
+    // Edit-agent form (id and kind are immutable, so only name + command).
+    edit_agent_name: Entity<TextInput>,
+    edit_agent_command: Entity<TextInput>,
+
     // Add-task form + ad-hoc agent prompt.
     task_title: Entity<TextInput>,
     task_detail: Entity<TextInput>,
@@ -133,6 +137,8 @@ impl Warren {
             agent_id: mk(cx, "id (e.g. claude)"),
             agent_name: mk(cx, "display name (optional)"),
             agent_command: mk(cx, "launch command (default: claude)"),
+            edit_agent_name: mk(cx, "display name"),
+            edit_agent_command: mk(cx, "launch command"),
             task_title: mk(cx, "task title"),
             task_detail: mk_multi(cx, "detail (optional)", 3, 10),
             sched_name: mk(cx, "name (e.g. nightly dep update)"),
@@ -767,6 +773,7 @@ impl Warren {
 
     fn render_agents(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let form_open = self.state.agent_form_open;
+        let editing = self.state.editing_agent_id.clone();
         let rows: Vec<AnyElement> =
             self.state
                 .agents
@@ -774,8 +781,10 @@ impl Warren {
                 .enumerate()
                 .map(|(ix, a)| {
                     let is_default = a.is_default;
+                    let is_editing = editing.as_deref() == Some(a.id.as_str());
                     let id_default = a.id.clone();
                     let id_remove = a.id.clone();
+                    let id_edit = a.id.clone();
                     card()
                         .child(
                             div()
@@ -813,6 +822,32 @@ impl Warren {
                                             a.command
                                         ))),
                                 )
+                                .child(if is_editing {
+                                    div().into_any_element()
+                                } else {
+                                    ghost(("ag-edit", ix), "Edit", theme::ACCENT)
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            let (name, command) = this
+                                                .state
+                                                .agents
+                                                .iter()
+                                                .find(|x| x.id == id_edit)
+                                                .map(|x| {
+                                                    (x.display_name.clone(), x.command.clone())
+                                                })
+                                                .unwrap_or_default();
+                                            this.state.begin_edit_agent(id_edit.clone());
+                                            this.edit_agent_name
+                                                .update(cx, |i, cx| i.set_content(name, cx));
+                                            this.edit_agent_command
+                                                .update(cx, |i, cx| i.set_content(command, cx));
+                                            let h =
+                                                this.edit_agent_name.read(cx).focus_handle(cx);
+                                            window.focus(&h);
+                                            cx.notify();
+                                        }))
+                                        .into_any_element()
+                                })
                                 .child(if is_default {
                                     div().into_any_element()
                                 } else {
@@ -829,6 +864,10 @@ impl Warren {
                                         cx.notify();
                                     }),
                                 )),
+                        )
+                        .children(
+                            is_editing
+                                .then(|| self.render_agent_edit_form(a.id.clone(), ix, cx)),
                         )
                         .into_any_element()
                 })
@@ -914,6 +953,47 @@ impl Warren {
                         cx.notify();
                     }),
                 ),
+            )
+    }
+
+    /// Inline editor for an agent's name + command, rendered under its card
+    /// while it is being edited. The id and kind are immutable.
+    fn render_agent_edit_form(
+        &self,
+        id: String,
+        ix: usize,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .mt_1()
+            .child(field("Name", &self.edit_agent_name))
+            .child(field("Command", &self.edit_agent_command))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .child(
+                        button(("ag-save", ix), "Save", theme::OK, theme::ON_ACCENT).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                let name = this.edit_agent_name.read(cx).content();
+                                let command = this.edit_agent_command.read(cx).content();
+                                this.state.update_agent(id.clone(), name, command);
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(
+                        ghost(("ag-edit-cancel", ix), "Cancel", theme::MUTED).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.state.cancel_edit_agent();
+                                cx.notify();
+                            }),
+                        ),
+                    ),
             )
     }
 

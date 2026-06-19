@@ -73,6 +73,15 @@ impl Engine {
         self.registry.add_agent(id, display_name, kind, command)
     }
 
+    pub fn update_agent(
+        &mut self,
+        id: &str,
+        display_name: &str,
+        command: &str,
+    ) -> Result<warren_types::Agent> {
+        self.registry.update_agent(id, display_name, command)
+    }
+
     pub fn remove_agent(&mut self, id: &str) -> Result<()> {
         self.registry.remove_agent(id)
     }

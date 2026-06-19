@@ -116,6 +116,8 @@ pub struct AppState {
     pub agent_box_open: bool,
     /// Approval whose draft is currently open in the shared editor, if any.
     pub editing_draft_id: Option<String>,
+    /// Agent currently being edited inline, if any.
+    pub editing_agent_id: Option<String>,
 
     /// Last action outcome, shown in the status bar.
     pub status: String,
@@ -168,6 +170,7 @@ impl AppState {
             mcp_form_open: false,
             agent_box_open: false,
             editing_draft_id: None,
+            editing_agent_id: None,
             status: "Ready.".into(),
             status_is_error: false,
             sidebar_collapsed: false,
@@ -679,6 +682,31 @@ impl AppState {
         });
         if !self.status_is_error {
             self.agent_form_open = false;
+            self.reload();
+        }
+    }
+
+    /// Begin editing an agent's name + command (loads into the edit fields).
+    pub fn begin_edit_agent(&mut self, id: String) {
+        self.editing_agent_id = Some(id);
+    }
+
+    pub fn cancel_edit_agent(&mut self) {
+        self.editing_agent_id = None;
+    }
+
+    /// Persist edits to an agent's display name and command. The id and kind
+    /// are immutable; empty values fall back to the kind's defaults.
+    pub fn update_agent(&mut self, id: String, name: String, command: String) {
+        let name = name.trim().to_string();
+        let command = command.trim().to_string();
+        let id2 = id.clone();
+        self.act(move |eng| {
+            let a = eng.update_agent(&id2, &name, &command)?;
+            Ok(format!("Updated agent '{}' ({})", a.id, a.command))
+        });
+        if !self.status_is_error {
+            self.editing_agent_id = None;
             self.reload();
         }
     }

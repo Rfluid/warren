@@ -330,6 +330,34 @@ impl Registry {
         self.save()
     }
 
+    /// Update an existing agent's display name and command. Empty values fall
+    /// back to the kind's defaults. The id and kind are immutable.
+    pub fn update_agent(&mut self, id: &str, display_name: &str, command: &str) -> Result<Agent> {
+        let kind = match self.file.agents.iter().find(|a| a.id == id) {
+            Some(a) => a.kind,
+            None => return Err(Error::Invalid(format!("unknown agent '{id}'"))),
+        };
+        let display_name = display_name.trim();
+        let command = command.trim();
+        let agent = {
+            // Safe: we just confirmed the agent exists above.
+            let a = self.file.agents.iter_mut().find(|a| a.id == id).unwrap();
+            a.display_name = if display_name.is_empty() {
+                kind.label().to_string()
+            } else {
+                display_name.to_string()
+            };
+            a.command = if command.is_empty() {
+                kind.default_command().to_string()
+            } else {
+                command.to_string()
+            };
+            a.clone()
+        };
+        self.save()?;
+        Ok(agent)
+    }
+
     /// Mark one agent as the default (clears the flag on all others).
     pub fn set_default_agent(&mut self, id: &str) -> Result<()> {
         if !self.file.agents.iter().any(|a| a.id == id) {
