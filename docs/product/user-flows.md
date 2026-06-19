@@ -2,12 +2,15 @@
 title: Warren — user flows
 status: current
 version: 0.1.0
-last_updated: 2026-06-17
-last_verified: 2026-06-17
+last_updated: 2026-06-18
+last_verified: 2026-06-18
 source_refs:
   - path: crates/warren-types/src/lib.rs
+  - path: crates/warren-ui/src/app.rs
   - path: docs/product/vision.md
   - path: docs/engineering/data-model.md
+  - path: docs/engineering/mcp-proxy.md
+  - path: docs/engineering/doctor.md
 owner: "@rfluid"
 tags: [docs, user-flows, product]
 ---
@@ -76,20 +79,32 @@ The single most important product rule.
 Workspaces are isolated: own config, own sensors, own policy, own credential,
 own remote. Switching workspace switches everything.
 
-## F2 — Bind a sensor (choose what warren sees)
+## F2 — Add a sensor (register + wrap an MCP server)
 
-1. UI sensors pane / `warren sensor add`.
-2. Pick kind (Discord / WhatsApp / Jira) and **specific channels/chats**.
-3. Warren reads **all messages in the chosen channels** — and **only** those.
-   Never all channels, never anything unbound.
-4. For unofficial-API sensors (WhatsApp), warren brings up the integration
+A **sensor is a wrapped MCP server** — warren fronts a real upstream comms MCP
+(WhatsApp/Discord/Jira) so it is the source of truth for scope + the gate. (See
+`docs/engineering/mcp-proxy.md`.)
+
+1. UI **MCP servers** pane / `warren mcp add` (formerly `warren sensor add`).
+2. Register the upstream MCP (its launch command/env) and set:
+   - **scope** — the specific channels/chats/JQL warren may read; warren enforces it
+     even if the MCP itself can't restrict that finely.
+   - **approval_tools** — which of the MCP's tools are outward/destructive and must
+     pass the human gate. Read tools pass through; warren ships defaults for
+     recommended MCPs (`manuals/mcp-servers.md`).
+3. Warren regenerates `.mcp.json` so the agent reaches that MCP **only through the
+   warren proxy** — never directly. Read tools observe within scope; act tools become
+   approvals (F4 / F-MCP).
+4. For unofficial-API MCPs (WhatsApp bridge), warren brings up the integration
    container and health-checks it.
+5. Run **doctor** (F-Doctor) to confirm the wiring is gate-safe.
 
 ## F3 — Daily loop: observe → propose
 
 The background heartbeat. No clicks required for warren to do its part.
 
-1. Scheduler tick → sensor pulls new messages in bound channels since last cursor.
+1. Scheduler tick → agent pulls new messages via the proxied MCP's read tools
+   (within scope; the MCP's pagination + an optional proxy "since" default).
 2. Agent reads them against workspace memory (your patterns, prior context).
 3. Agent produces two kinds of output:
    - **Outward followups** → a **draft** in the approval queue (F4).
@@ -176,6 +191,32 @@ last-write-wins clobber.
 2. Toggle internal work between **auto** and **require-approval**.
 3. Outward comms class **cannot** be toggled to silent-send — it always gates
    through F4. (Safety invariant.)
+
+## F11 — Wrapped-MCP tool call → approval
+
+The agent's path to *acting* through a third-party MCP. (See
+`docs/engineering/mcp-proxy.md`.)
+
+1. Agent calls a wrapped act tool (e.g. `whatsapp__send_message`) on the warren proxy.
+2. Warren does **not** forward it. It creates an `ApprovalRequest`
+   (`actuator = mcp:whatsapp.send_message`, payload = the args, draft = the message
+   text) and returns `pending` to the agent.
+3. You review in the **Approvals** pane: **edit the draft**, **approve**, **reject**, or
+   **reject with feedback**.
+4. On **approve**, warren-core re-spawns the upstream MCP and makes the real call with
+   your edited payload; the result is recorded and the send is logged (F9).
+5. On **reject with feedback**, the request is kept (stale) and the feedback is surfaced
+   to the agent next run so it can revise.
+
+## F12 — Doctor: is this a well-formed workspace?
+
+1. UI **Doctor** tab / `warren doctor <ws>` / agent `doctor_check` over MCP.
+2. Each check shows status + detail. **Deterministic** problems get a **Fix** button
+   (`warren doctor fix <check>`); warren rewrites the file / appends the line / scaffolds.
+3. **Non-deterministic** problems show a **copyable agent prompt** (Zed-style select +
+   copy). Paste it to the workspace agent; it runs `doctor_fix` over MCP and self-heals.
+4. Every workspace-setup feature adds a check — doctor stays exhaustive. (See
+   `docs/engineering/doctor.md`.)
 
 ---
 

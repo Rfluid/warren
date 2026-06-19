@@ -2,10 +2,12 @@
 title: Warren — data model & persistence
 status: current
 version: 0.1.0
-last_updated: 2026-06-17
-last_verified: 2026-06-17
+last_updated: 2026-06-18
+last_verified: 2026-06-18
 source_refs:
   - path: crates/warren-types/src/lib.rs
+  - path: crates/warren-core/src/store.rs
+  - path: docs/engineering/mcp-proxy.md
   - path: docs/product/user-flows.md
 owner: "@rfluid"
 tags: [docs, data]
@@ -30,10 +32,12 @@ Each workspace is a folder with a git remote. The DB holds:
 - **Task list** (`Task`) — units of work and their state (`Open` / `InProgress`
   / `Done` / `Dropped`), whether born from a message, the human, or the agent.
 - **Approval queue** (`ApprovalRequest`) — gated actuator calls; outward sends
-  always land here as **drafts** the human edits before approving.
+  always land here as **drafts** the human edits before approving. `actuator` is a
+  string: built-ins (`git.commit`, `*.send`, …) **or** a wrapped MCP tool
+  `mcp:<server>.<tool>` (see [`mcp-proxy.md`](mcp-proxy.md)).
 - **Schedules** — cron-like entries, next-run times.
-- **Sensor cursors** — last-seen message id per binding, for incremental polls.
-- **Workspace config** — sensor bindings, approval policy (secrets excluded).
+- **Workspace config** — registered **MCP servers** (`McpServer` + `WrapPolicy`),
+  approval policy (secrets excluded).
 
 ### Sync as text (D1=b)
 
@@ -71,12 +75,34 @@ and are referenced from config by `CredentialRef.name`.
 ## Core types
 
 See `crates/warren-types/src/lib.rs`: `Workspace`, `CredentialRef`,
-`SensorBinding`, `SensorKind`, `SensorCursor`, `ApprovalPolicy`, `ApprovalRule`,
-`ApprovalDecision`, `ApprovalRequest`, `ApprovalState`, `Task`, `TaskState`,
-`Schedule`, `ScheduleSpec`, plus the `is_outward()` classifier that the approval
-engine uses to enforce the always-gate-outward invariant.
+`ApprovalPolicy`, `ApprovalRule`, `ApprovalDecision`, `ApprovalRequest`,
+`ApprovalState`, `Task`, `TaskState`, `Schedule`, `ScheduleSpec`, plus the
+`is_outward()` classifier that the approval engine uses to enforce the
+always-gate-outward invariant.
 
 The SQLite schema (per workspace) and the text serialization live in
 `crates/warren-core/src/store.rs`; tables are `tasks`, `approvals`, `schedules`,
-`cursors`, `config`, each exported to `state/<table>.json` on commit and rebuilt
-on pull.
+`config`, each exported to `state/<table>.json` on commit and rebuilt on pull.
+
+## Planned types — MCP servers (design, code pending)
+
+The sensor/actuator re-architecture ([`mcp-proxy.md`](mcp-proxy.md)) adds, in the
+workspace registry:
+
+- **`McpServer`** `{ id, command, args, env, wrap }` — an upstream MCP that warren
+  fronts via the proxy.
+- **`WrapPolicy`** `{ approval_tools: Vec<String>, read_tools, scope: Value }` — which
+  tools must pass the gate, which pass through, and the fine-grained scope warren
+  enforces.
+
+`ApprovalRequest` gains:
+- `actuator` may be `mcp:<server>.<tool>` (executed on approve by core re-spawning the
+  upstream MCP).
+- `feedback: Option<String>` — reject-with-feedback text surfaced back to the agent.
+
+## Deprecated (being removed)
+
+`SensorKind`, `SensorBinding`, `SensorCursor`, and the in-process `Sensor` trait /
+`cursors` table are **deprecated** in favor of wrapped MCP servers. The enum-locked
+platform list goes away — any "good" MCP works (criteria in `manuals/mcp-servers.md`).
+Migration: existing bindings map to an `McpServer` + `WrapPolicy` per platform.

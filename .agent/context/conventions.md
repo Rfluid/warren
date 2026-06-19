@@ -2,11 +2,13 @@
 title: Conventions
 status: current
 version: 0.1.0
-last_updated: 2026-06-17
-last_verified: 2026-06-17
+last_updated: 2026-06-18
+last_verified: 2026-06-18
 source_refs:
   - path: Cargo.toml
   - path: docs/product/user-flows.md
+  - path: docs/engineering/mcp-proxy.md
+  - path: docs/engineering/doctor.md
 owner: "@rfluid"
 tags: [context, conventions]
 ---
@@ -35,6 +37,15 @@ tags: [context, conventions]
 4. **Secrets never enter git.** Reference credentials by `CredentialRef.name`.
 5. **Workspace is the isolation boundary.** Per-workspace config, sensors,
    policy, credential/subscription, git remotes.
+6. **Comms reach the agent only through warren-proxied MCP servers.** The agent
+   talks to `warren-mcp` (incl. its `proxy <server>` mode), never directly to an
+   upstream comms MCP. A direct, un-proxied upstream entry in `.mcp.json` bypasses
+   warren's scope + gate and is a bug (doctor flags it). See
+   `docs/engineering/mcp-proxy.md`.
+7. **Any workspace-setup change adds a doctor check.** New setup (MCP server,
+   credential, entrypoint, sync wiring) must add/update a `DoctorCheck` so the failure
+   mode is observable + fixable. Reviewers reject setup changes that ship no check. See
+   `docs/engineering/doctor.md`.
 
 ## Surface parity (do not skip)
 

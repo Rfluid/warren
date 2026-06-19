@@ -1,17 +1,25 @@
 ---
 title: "CLI: warren sensor"
-status: current
+status: superseded
 version: 0.1.0
-last_updated: 2026-06-17
-last_verified: 2026-06-17
+last_updated: 2026-06-18
+last_verified: 2026-06-18
 source_refs:
   - path: crates/warren-cli/src/main.rs
   - path: crates/warren-core/src/sensors.rs
+  - path: docs/engineering/mcp-proxy.md
 owner: "@rfluid"
-tags: [manuals, cli, sensor]
+tags: [manuals, cli, sensor, superseded]
 ---
 
 # `warren sensor`
+
+> **Superseded by [`warren mcp`](mcp-servers.md).** A sensor is now a **wrapped MCP
+> server** — you register a real upstream comms MCP and warren fronts it through a proxy
+> that enforces scope + the gate (resolves open-question Q3 →
+> [`docs/engineering/mcp-proxy.md`](../../docs/engineering/mcp-proxy.md)). The
+> `SensorKind` enum (`discord`/`whatsapp`/`jira`) is being removed. This page documents
+> the current/legacy `warren sensor` shape until the migration lands (roadmap Step 7).
 
 Bind / list sensors — what the workspace **observes** (flow F2). Sensors are
 pull-only and scoped: they read only the channels/chats you bind, never anything

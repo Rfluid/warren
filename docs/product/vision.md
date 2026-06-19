@@ -2,10 +2,11 @@
 title: Warren — vision & scope
 status: current
 version: 0.1.0
-last_updated: 2026-06-17
-last_verified: 2026-06-17
+last_updated: 2026-06-18
+last_verified: 2026-06-18
 source_refs:
   - path: docs/product/user-flows.md
+  - path: docs/engineering/mcp-proxy.md
 owner: "@rfluid"
 tags: [docs, vision]
 ---
@@ -44,7 +45,9 @@ acts outward.
    (toggleable) with manual buttons. The only ephemeral piece is the memory
    recall index.
 5. **Runs locally.** External service APIs / MCPs are allowed, but the
-   orchestrator runs on the user's machine.
+   orchestrator runs on the user's machine. Comms are reached through **real MCP
+   servers fronted by a warren proxy** that enforces scope + the gate — warren stays
+   the source of truth, not the upstream MCP. See `docs/engineering/mcp-proxy.md`.
 6. **Docker-composed integrations.** Unofficial APIs (e.g. WhatsApp bridge) run
    as docker composes the agent can kill and relaunch.
 7. **Agent-agnostic workspace.** Each workspace carries `.agent/` plus

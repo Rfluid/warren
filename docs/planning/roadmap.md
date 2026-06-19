@@ -2,12 +2,14 @@
 title: Warren — build roadmap
 status: current
 version: 0.1.0
-last_updated: 2026-06-17
-last_verified: 2026-06-17
+last_updated: 2026-06-18
+last_verified: 2026-06-18
 source_refs:
   - path: crates/warren-core/src/engine.rs
   - path: crates/warren-cli/src/main.rs
   - path: crates/warren-ui/src/app.rs
+  - path: docs/engineering/mcp-proxy.md
+  - path: docs/engineering/doctor.md
 owner: "@rfluid"
 tags: [docs, roadmap]
 ---
@@ -28,9 +30,11 @@ Workspace registry + SQLite + local API. `warren workspace add|list`.
 Run a Claude agent on a cron tick inside a workspace; log its output. No
 sensors yet — prove the runner + credential resolution work.
 
-## Step 3 — first sensor (Discord)
-Official API, easiest. Poll bound channels with a cursor → write `Task`s into
-the workspace task list.
+## Step 3 — ~~first sensor (Discord)~~ → superseded by the MCP proxy (Step 7)
+Original plan (in-process Discord adapter + cursor) is **superseded**: sensors become
+wrapped upstream MCP servers (Q3 resolved → `docs/engineering/mcp-proxy.md`). The cursor
+plumbing built here stays usable as an optional proxy "since" default; the `SensorKind`
+enum + `Sensor` trait are slated for removal in Step 7.
 
 ## Step 4 — approval queue + first actuator (git commit)
 Wire the gate end to end: brain proposes `git.commit` → `ApprovalRequest` →
@@ -40,13 +44,29 @@ human approves → it fires → logged to the workspace git repo.
 Workspace switcher, approval queue (approve/reject), proposed-task list.
 Thin client over the local API.
 
-## Step 6 — docker supervisor + WhatsApp bridge
-Core brings up/down/restarts the unofficial-API compose with health checks.
-Add the WhatsApp sensor + a `whatsapp.send` actuator defaulted to `RequireHuman`.
+## Step 6 — docker supervisor (+ bridge compose)
+Core brings up/down/restarts the unofficial-API compose (e.g. WhatsApp bridge) with
+health checks. The bridge is now fronted by an upstream MCP (Step 7), not a warren
+adapter.
+
+## Step 7 — MCP proxy gate + wrapped-server registry (NEW; design landed)
+`McpServer` + `WrapPolicy` in the registry; `warren-mcp proxy <server>` fronts upstream
+comms MCPs; read tools pass through within scope, act tools → `ApprovalRequest`.
+`.mcp.json` emits proxy entries. Remove `SensorKind`/`Sensor`. → `mcp-proxy.md`.
+
+## Step 8 — approval-on-tool-call execution (NEW)
+`actuators::execute` `mcp:<server>.<tool>` branch + a small MCP **client** in core that
+re-spawns the upstream MCP on approve and makes the real call with the edited payload.
+Add `ApprovalRequest.feedback` + reject-with-feedback surfaced to the agent.
+
+## Step 9 — workspace doctor (NEW; design landed)
+`engine.doctor`/`doctor_fix`; checks + deterministic fixes + agent-prompt fixes; CLI
+`warren doctor`, MCP `doctor_check`/`doctor_fix`, UI Doctor tab + copy-block.
+→ `doctor.md`. Thereafter every setup change adds a check (conventions invariant 7).
 
 ## Later
-Jira sensor; richer approval policies; per-repo scheduled maintenance tasks;
-cross-workspace dashboards.
+Jira via MCP; richer `WrapPolicy` scope enforcement (Q3a); fine-grained per-conversation
+scope; per-repo scheduled maintenance; cross-workspace dashboards.
 
 ## Status
 
@@ -60,9 +80,10 @@ cross-workspace dashboards.
 - **Step 2 ✅** — scheduler (`EveryMinutes` / `DailyAt` UTC) + agent runner
   (`claude -p` headless, isolated `CLAUDE_CONFIG_DIR` per credential;
   `WARREN_AGENT_CMD` override). `warren tick` / `warren run`.
-- **Step 3 ◐** — sensor trait + cursor plumbing (`poll` advances persisted
-  cursors); pull-only by construction. Real Discord adapter is the remaining
-  work (fixture sensor covers the cursor logic in tests).
+- **Step 3 ⊘ superseded** — sensor trait + cursor plumbing exist (`poll` advances
+  persisted cursors) but the in-process-adapter direction is replaced by the MCP proxy
+  (Step 7). `SensorKind`/`Sensor` are deprecated; cursor logic may survive as a proxy
+  default.
 - **Step 4 ✅** — approval queue end to end: `propose → decide → auto-fire | queue
   | forbid`, `approve`/`reject`, actuators (`git.commit`, `task.*`,
   `memory.write`, outward `*.send` → git-tracked outbox). **Outward sends can
@@ -80,3 +101,7 @@ Git sync engine (F8): `commit` (export-text-first) / `push` / `pull --rebase`
 with conflict surfacing + DB rebuild (D3). Roadmap **Step 0 / Q1** (real
 multi-subscription auth spike) is still open — the credential-dir wiring is in
 place but the auth mechanics need verifying against a live Claude subscription.
+
+**Steps 7–9 (MCP proxy / approval-on-tool-call / doctor): design landed, code pending.**
+The architecture is fixed in `docs/engineering/mcp-proxy.md` + `doctor.md` (2026-06-18);
+implementation is the next build tranche.

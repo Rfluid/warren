@@ -2,8 +2,8 @@
 title: Warren docs index
 status: current
 version: 0.1.0
-last_updated: 2026-06-17
-last_verified: 2026-06-17
+last_updated: 2026-06-18
+last_verified: 2026-06-18
 source_refs: []
 owner: "@rfluid"
 tags: [docs, index]
@@ -30,6 +30,8 @@ How Warren is built.
 | Doc | What it covers |
 |---|---|
 | [engineering/architecture.md](engineering/architecture.md) | Sensor/actuator/brain split, component map, crates, design decisions. |
+| [engineering/mcp-proxy.md](engineering/mcp-proxy.md) | **(design)** Sensors/actuators as upstream MCP servers fronted by a warren proxy gate; `McpServer`/`WrapPolicy`; approval-on-tool-call. |
+| [engineering/doctor.md](engineering/doctor.md) | **(design)** Workspace health checks + deterministic/agent-prompt fixes across CLI/UI/MCP; the extensibility contract. |
 | [engineering/data-model.md](engineering/data-model.md) | SQLite durable + git-synced-as-text, core types, secrets handling. |
 
 ## Planning

@@ -2,11 +2,12 @@
 title: Warren user manuals
 status: current
 version: 0.1.0
-last_updated: 2026-06-17
-last_verified: 2026-06-17
+last_updated: 2026-06-18
+last_verified: 2026-06-18
 source_refs:
   - path: crates/warren-cli/src/main.rs
   - path: justfile
+  - path: docs/engineering/mcp-proxy.md
 owner: "@rfluid"
 tags: [manuals, index]
 ---
@@ -45,10 +46,12 @@ moment.
 |---|---|
 | [cli/workspace.md](cli/workspace.md) | `warren workspace add\|list\|show\|remove` |
 | [cli/agent.md](cli/agent.md) | `warren agent list\|add\|remove\|default` |
-| [cli/sensor.md](cli/sensor.md) | `warren sensor add\|list` |
+| [cli/mcp-servers.md](cli/mcp-servers.md) | **(design)** `warren mcp add\|wrap\|list\|remove` — register + wrap upstream MCPs (replaces `warren sensor`). |
+| [cli/sensor.md](cli/sensor.md) | _superseded_ → see `cli/mcp-servers.md`. Legacy `warren sensor add\|list`. |
 | [cli/task.md](cli/task.md) | `warren task add\|list\|show\|state\|trust` |
 | [cli/queue.md](cli/queue.md) | `warren queue list\|show\|propose\|approve\|reject` |
 | [cli/schedule.md](cli/schedule.md) | `warren schedule add\|list\|remove` |
+| [cli/doctor.md](cli/doctor.md) | **(design)** `warren doctor`, `warren doctor fix` — workspace health + fixes. |
 | [cli/sync.md](cli/sync.md) | `warren sync commit\|push\|pull\|status` |
 | [cli/docker.md](cli/docker.md) | `warren docker up\|down\|restart\|status` |
 | [cli/run-and-tick.md](cli/run-and-tick.md) | `warren run`, `warren tick` |
@@ -64,7 +67,9 @@ moment.
 
 | Manual | What it covers |
 |---|---|
-| [mcp.md](mcp.md) | `warren-mcp` — the workspace-scoped tool surface the agent drives (read + manage tasks/schedules + propose; never approve). Bootstrapped via `.mcp.json`. |
+| [mcp.md](mcp.md) | `warren-mcp` — the workspace-scoped tool surface the agent drives (read + manage tasks/schedules + propose; never approve). Bootstrapped via `.mcp.json`. Also the **proxy** fronting upstream comms MCPs. |
+| [mcp-servers.md](mcp-servers.md) | **(design)** Choosing, wrapping, and recommended upstream MCP servers — how a sensor/actuator is now a wrapped MCP. |
+| [doctor.md](doctor.md) | **(design)** Keep a workspace well-formed — checks, deterministic fixes, and the copy-prompt → agent self-heal loop. |
 
 ## Task guides (step by step)
 
@@ -82,6 +87,10 @@ moment.
 
 Warren is mid-build (roadmap Steps 1–4 done, 5–6 partial — see
 [`docs/planning/roadmap.md`](../docs/planning/roadmap.md)). Where a surface is a
-stub, the manual says so explicitly. Sensors carry cursor plumbing but the real
-Discord/WhatsApp adapters are not wired yet; outward sends land in a local
-git-tracked `state/outbox.jsonl` ("the wire") rather than a live network.
+stub, the manual says so explicitly. **Sensors are being re-architected** as wrapped
+upstream MCP servers fronted by a warren proxy (Steps 7–8, design landed:
+[`docs/engineering/mcp-proxy.md`](../docs/engineering/mcp-proxy.md)); the legacy
+enum-based `warren sensor` still works meanwhile. **Doctor** (Step 9) is designed, not
+yet shipped. Outward sends still land in a local git-tracked `state/outbox.jsonl` ("the
+wire") rather than a live network. Manuals marked **(design)** describe approved
+not-yet-built features.

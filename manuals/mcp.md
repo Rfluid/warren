@@ -2,12 +2,13 @@
 title: "warren-mcp — the agent's tool surface"
 status: current
 version: 0.1.0
-last_updated: 2026-06-17
-last_verified: 2026-06-17
+last_updated: 2026-06-18
+last_verified: 2026-06-18
 source_refs:
   - path: crates/warren-mcp/src/main.rs
   - path: crates/warren-mcp/src/tools.rs
   - path: crates/warren-core/src/registry.rs
+  - path: docs/engineering/mcp-proxy.md
 owner: "@rfluid"
 tags: [manuals, mcp, agent]
 ---
@@ -21,6 +22,12 @@ scoped way to drive warren — read state, manage its own tasks/schedules, and
 It's the third surface alongside the CLI and UI ([README.md](README.md)), and
 the one that makes "talk to warren" ([guides/task-lifecycle.md](guides/task-lifecycle.md),
 F6) actually able to *act* through warren rather than just shell out.
+
+> **Planned (design): warren is the agent's *only* MCP.** `warren-mcp` also runs in a
+> **proxy mode** (`warren-mcp proxy <server>`) that fronts upstream comms MCPs
+> (WhatsApp/Discord/Jira), so every comms tool also passes warren's scope + gate. See
+> [Proxy mode](#proxy-mode-design) below and
+> [`docs/engineering/mcp-proxy.md`](../docs/engineering/mcp-proxy.md).
 
 ## How it's wired (bootstrap)
 
@@ -63,15 +70,18 @@ workspaces — the permission boundary holds by construction.
 | `task_create` (title, detail?, source?, checkpoint?) | New task. |
 | `task_set_state` (id, state) | open / in_progress / done / dropped. |
 | `task_set_trust` (id, auto) | Per-task trust toggle (F10). |
+| `task_delete` (id) | Permanently delete a task. Irreversible. |
 | `queue_list` (only_pending?, limit?, offset?) | **Read** the approval queue. |
 | `queue_show` (id) | One approval request. |
 | `schedule_list` | List schedules. |
 | `schedule_add` (name, command, every_minutes? \| daily_at?) | Add a schedule. |
 | `schedule_remove` (id) | Remove a schedule. |
-| `sensor_list` | Bound sensors. |
+| `sensor_list` | Registered MCP servers / sensors (read). |
 | `sync_status` | Git status. |
 | `workspace_info` | This workspace's record. |
 | `actuator_propose` (actuator, payload?, draft?, reason?) | Propose any actuator **through the gate**. |
+| `doctor_check` *(planned)* | Run the workspace doctor; return the check report. |
+| `doctor_fix` *(planned)* | Apply a deterministic doctor fix by check id. Internal-only (no outward act / no gate bypass), so it's allowed on MCP. |
 
 ## What the agent CANNOT do (by design)
 
@@ -94,6 +104,34 @@ workspaces — the permission boundary holds by construction.
 - Blocked by policy → `{"outcome":"forbidden", …}`.
 
 So the agent drafts and proposes; the wire never fires without a human.
+
+## Proxy mode (design)
+
+> **Not yet shipped.** Design: [`docs/engineering/mcp-proxy.md`](../docs/engineering/mcp-proxy.md).
+
+When you register an upstream comms MCP ([`mcp-servers.md`](mcp-servers.md)), warren
+adds a proxy entry to `.mcp.json`:
+
+```json
+{ "mcpServers": {
+    "warren":   { "command": "warren-mcp", "env": { "WARREN_WORKSPACE": "<id>" } },
+    "whatsapp": { "command": "warren-mcp", "args": ["proxy","whatsapp"],
+                  "env": { "WARREN_WORKSPACE": "<id>" } }
+}}
+```
+
+`warren-mcp proxy whatsapp` spawns the upstream MCP and mediates every call:
+
+- **Read tools** (e.g. `whatsapp__list_messages`) pass through, scoped to what you
+  allowed (and with sane pagination defaults so the agent's context isn't flooded).
+- **Act tools** in the server's `approval_tools` (e.g. `whatsapp__send_message`) do
+  **not** forward. Warren creates an approval (`actuator = mcp:whatsapp.send_message`,
+  draft = the message text) and returns `{"outcome":"pending","id":…}`. On human
+  approve, **warren-core re-spawns the upstream MCP** and makes the real call with your
+  edited payload.
+
+So even third-party MCP tools obey the same two-class gate — the agent still cannot
+`queue_approve`/`queue_reject`, and cannot reach an upstream MCP except through warren.
 
 ## Run it by hand (debugging)
 

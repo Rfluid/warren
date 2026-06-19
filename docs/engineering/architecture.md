@@ -2,13 +2,15 @@
 title: Warren — architecture
 status: current
 version: 0.1.0
-last_updated: 2026-06-17
-last_verified: 2026-06-17
+last_updated: 2026-06-18
+last_verified: 2026-06-18
 source_refs:
   - path: Cargo.toml
   - path: crates/warren-types/src/lib.rs
   - path: crates/warren-core/src/lib.rs
   - path: crates/warren-mcp/src/main.rs
+  - path: docs/engineering/mcp-proxy.md
+  - path: docs/engineering/doctor.md
   - path: docs/product/user-flows.md
 owner: "@rfluid"
 tags: [docs, architecture]
@@ -29,42 +31,58 @@ mistake; keeping them split is what makes the safety guarantees hold.
 Because sensors hold no act capability, a hallucinating or compromised brain
 still cannot send anything that hasn't passed the human gate.
 
+### How sensors + actuators are implemented: the MCP proxy gate
+
+Sensors and actuators are **not** hand-written adapters. They are real upstream MCP
+servers (WhatsApp/Discord/Jira MCPs from the ecosystem) reached **through a warren
+proxy** — warren is the only MCP the agent talks to. The proxy passes read/observe
+tools through (a **sensor** = a server whose tools are all reads) and converts act
+tools into `ApprovalRequest`s (**actuator** = a server's gated `approval_tools`). This
+keeps warren the source of truth for **scope** and the **gate** for any MCP tool, and
+deprecates the old `SensorKind` enum + in-process `Sensor` trait. Full design:
+[`mcp-proxy.md`](mcp-proxy.md). (Resolves open-question Q3.)
+
 ## Component map
 
 ```
-┌─────────────────────────────────────────────┐
-│ warren-core (Rust)                           │
-│  registry   — workspaces + credential resolve│
-│  scheduler  — cron-like, per workspace        │
-│  approval   — human-in-loop gate (SAFETY CORE)│
-│  runner     — spawns Claude agent per task    │
-│  docker     — up/down/restart side composes   │
-│  api        — local loopback API              │
-└───────┬──────────────────┬──────────────────┘
-        │                  │
-   ┌────▼─────┐       ┌─────▼──────┐
-   │ sensors  │       │ actuators  │   (MCP servers, workspace-scoped)
-   │ (MCP)    │       │ (MCP)      │
-   └────┬─────┘       └─────┬──────┘
-        │                   │
-  WhatsApp/Discord/    git push, send msg,
-  Jira adapters        run repo task, restart compose
+┌──────────────────────────────────────────────┐
+│ warren-core (Rust)                            │
+│  registry   — workspaces + MCP servers + creds │
+│  scheduler  — cron-like, per workspace         │
+│  approval   — human-in-loop gate (SAFETY CORE) │
+│  actuators  — execute on approve (incl. mcp:*) │
+│  mcp-client — re-spawn upstream MCP on approve  │
+│  doctor     — workspace health + fixes          │
+│  runner     — spawns Claude agent per task      │
+│  docker     — up/down/restart side composes     │
+│  api        — local loopback API                │
+└───────┬───────────────────────────────────────┘
         │
-   ┌────▼──────────────────────────┐
-   │ docker composes (WhatsApp      │
-   │ bridge, etc.) — core supervises│
-   └────────────────────────────────┘
+   ┌────▼─────────────────────────────────────┐
+   │ warren-mcp (the agent's ONLY MCP)         │
+   │  • warren tools (read/manage/propose)     │
+   │  • proxy <server> → upstream comms MCP    │
+   └────┬───────────────────────┬──────────────┘
+   reads pass through      act tools → ApprovalRequest (gate)
+        │                        │ (on approve, core re-spawns upstream)
+   ┌────▼──────────┐       ┌─────▼───────────────┐
+   │ upstream MCPs │       │ docker composes      │
+   │ WhatsApp/     │◄──────│ (WhatsApp bridge, …) │
+   │ Discord/Jira  │       │ core supervises      │
+   └───────────────┘       └──────────────────────┘
 
   warren-ui (GPUI)  ──── local API ────  warren-core
   warren-cli        ──── local API ────  warren-core
   warren-mcp        ──── local API ────  warren-core   (the agent's surface)
 ```
 
-The **agent** reaches warren through `warren-mcp` — a per-workspace MCP server
-(stdio JSON-RPC) wired by each workspace's `.mcp.json`. It exposes reads + task/
-schedule management + actuator *propose*, but deliberately **no approve/reject**:
-an agent that could approve its own outward send would collapse the gate. So the
-brain proposes; the human (via UI/CLI) is the only one who can approve.
+The **agent** reaches warren — and *only* warren — through `warren-mcp`, a
+per-workspace MCP server (stdio JSON-RPC) wired by each workspace's `.mcp.json`. It
+exposes warren's own tools (reads + task/schedule management + actuator *propose*) and,
+in `proxy <server>` mode, fronts each upstream comms MCP. It deliberately has **no
+approve/reject**: an agent that could approve its own outward send would collapse the
+gate. So the brain proposes (or calls a wrapped tool, which *becomes* a proposal); the
+human (via UI/CLI) is the only one who can approve. See [`mcp-proxy.md`](mcp-proxy.md).
 
 ## Crates (Cargo workspace)
 
@@ -73,14 +91,16 @@ brain proposes; the human (via UI/CLI) is the only one who can approve.
 | `warren-types` | Shared domain types: `Workspace`, `SensorBinding`, `ApprovalPolicy`, `ApprovalRequest`, `Task`. |
 | `warren-core` | Orchestration engine. Modules: `registry`, `scheduler`, `approval`, `runner`, `docker`, `api`. |
 | `warren-cli` | `warren` binary. Drives the core. Argument parsing via **clap** (derive). Full parity with the UI (workspaces, agents, sensors, tasks, queue, schedules, sync, docker, run/tick); list commands paginate (`--limit`/`--offset`). |
-| `warren-mcp` | `warren-mcp` binary. Per-workspace MCP server (stdio JSON-RPC) — the agent's tool surface. Reads + task/schedule management + actuator *propose*; never approve/reject. |
+| `warren-mcp` | `warren-mcp` binary. Per-workspace MCP server (stdio JSON-RPC) — the agent's tool surface **and** the proxy (`proxy <server>`) fronting upstream comms MCPs. Reads + task/schedule management + actuator *propose*; never approve/reject. |
 | `warren-ui` | Desktop app built with **GPUI** (Zed's UI framework). Reads/writes core via the local API. |
 
-`warren-core` modules are now real: `registry`, `store` (SQLite + text export),
-`approval`, `actuators`, `scheduler`, `runner`, `docker`, `sync`, `sensors`, and
-the `engine` façade (the API boundary). Sensors and actuators live as in-process
-modules today; they can be split into their own crates / MCP servers later
-without changing the gate (the `Sensor` trait already holds no actuator).
+`warren-core` modules: `registry`, `store` (SQLite + text export), `approval`,
+`actuators`, `scheduler`, `runner`, `docker`, `sync`, and the `engine` façade (the API
+boundary). **Planned (design docs landed, code pending):** an `mcp-client` (re-spawn an
+upstream MCP to execute an approved `mcp:*` call), `doctor`, and the `McpServer`
+registry. The old in-process `sensors` module + `Sensor` trait are **deprecated** in
+favor of wrapped upstream MCP servers ([`mcp-proxy.md`](mcp-proxy.md)); the gate is
+unchanged because a wrapped act tool reuses `approval` verbatim.
 
 ## Key design decisions
 
@@ -96,9 +116,13 @@ without changing the gate (the `Sensor` trait already holds no actuator).
     silent send (safety invariant).
   - *Internal work* (`git.commit`, `task.update`, `memory.write`, …) → `Auto`
     by default, toggled to `RequireHuman` per task.
-- **Sensors are pull + cursor.** Scheduler tick → sensor fetches new messages
-  since last cursor → brain → writes/updates `Task`s and/or emits
-  `ApprovalRequest`s (drafts) to the queue.
+- **Sensors are wrapped MCP servers (pull).** A scheduled tick runs the agent; the
+  agent pulls new messages via the proxied upstream MCP's read tools (the MCP's own
+  pagination + an optional proxy "since-cursor" default), then writes/updates `Task`s
+  and/or proposes `ApprovalRequest`s (drafts). No warren-side adapter or enum.
+- **Doctor keeps a workspace well-formed.** As setup grows (proxy entries, wrapped
+  servers, credentials), `doctor` checks the workspace and offers deterministic fixes
+  or a copyable agent prompt. Every setup change adds a check ([`doctor.md`](doctor.md)).
 - **Docker supervision.** Core owns lifecycle of sidecar composes and
   health-checks them, exposing `restart_compose(name)` as an actuator.
 - **Git sync engine.** Core auto commits/pushes/pulls each workspace folder to

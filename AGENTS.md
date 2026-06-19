@@ -2,11 +2,13 @@
 title: Repo entrypoint for agents
 status: current
 version: 0.1.0
-last_updated: 2026-06-16
-last_verified: 2026-06-16
+last_updated: 2026-06-18
+last_verified: 2026-06-18
 source_refs:
   - path: framework/VERSION
   - path: docs/README.md
+  - path: docs/engineering/mcp-proxy.md
+  - path: docs/engineering/doctor.md
 owner: "@rfluid"
 tags: [entrypoint]
 ---
@@ -21,7 +23,7 @@ This repo uses a multi-agent framework with persistent memory, audit trails, and
 
 ## Read first (resume a session from here)
 
-1. `docs/README.md` → `docs/product/vision.md`, `docs/engineering/architecture.md` — what Warren is and how it's shaped.
+1. `docs/README.md` → `docs/product/vision.md`, `docs/engineering/architecture.md` — what Warren is and how it's shaped. Sensor/actuator transport + workspace health: `docs/engineering/mcp-proxy.md`, `docs/engineering/doctor.md` (design landed, code pending).
 2. `docs/planning/roadmap.md` — ordered build steps + current status.
 3. `docs/planning/open-questions.md` — unresolved decisions.
 4. `.agent/context/repos.md`, `.agent/context/conventions.md` — layout + invariants.

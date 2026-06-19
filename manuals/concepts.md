@@ -2,11 +2,12 @@
 title: Warren concepts (the short version)
 status: current
 version: 0.1.0
-last_updated: 2026-06-17
-last_verified: 2026-06-17
+last_updated: 2026-06-18
+last_verified: 2026-06-18
 source_refs:
   - path: crates/warren-types/src/lib.rs
   - path: docs/product/user-flows.md
+  - path: docs/engineering/mcp-proxy.md
 owner: "@rfluid"
 tags: [manuals, concepts]
 ---
@@ -26,11 +27,15 @@ workspaces lives machine-locally at `$WARREN_HOME/registry.json` (default
 `~/.warren/`) and is *not* synced; each workspace's durable state lives inside
 its own folder and *is* git-synced.
 
-## Sensor
+## Sensor (= a wrapped MCP server)
 
-A **pull-only** observer bound to specific channels/chats (Discord channel,
-WhatsApp chat, Jira JQL). It reads only what you bind — never anything else, and
-it can never act. Until you bind a sensor, the agent observes nothing.
+A **pull-only** observer over specific channels/chats. Concretely it is a real upstream
+comms MCP (WhatsApp/Discord/Jira) that warren **fronts through a proxy**: read tools
+observe only within the scope you set, act tools become approvals, and the agent reaches
+the MCP **only through warren**. Warren — not the upstream MCP — is the source of truth
+for scope + the gate. Until you register one, the agent observes nothing. (Design:
+[`docs/engineering/mcp-proxy.md`](../docs/engineering/mcp-proxy.md); the old
+enum-based `warren sensor` is being replaced by `warren mcp`.)
 
 ## Task
 
@@ -59,3 +64,10 @@ The single most important rule:
 
 So: a hallucinating or compromised agent still cannot send anything outward
 without your edit-and-approve. See [guides/approval-workflow.md](guides/approval-workflow.md).
+
+## Doctor
+
+The workspace health check. Asks "is this a well-formed warren workspace?" — `.mcp.json`
+gate-safe, `.agent/` contract present, secrets gitignored, MCP servers wrapped. Fixes
+the deterministic problems on a click and hands you a copyable agent prompt for the
+rest. See [doctor.md](doctor.md).
