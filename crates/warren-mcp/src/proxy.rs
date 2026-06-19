@@ -135,9 +135,22 @@ fn handle(eng: &Engine, ws: &str, server: &McpServer, line: &str) -> Option<Resp
     })
 }
 
-/// Mediate one tool call: gated → approval; read → forward; otherwise deny.
+/// Mediate one tool call: scope-check first, then gated → approval; read →
+/// forward; otherwise deny.
 fn call_tool(eng: &Engine, ws: &str, server: &McpServer, tool: &str, args: Value) -> (String, bool) {
-    if server.is_gated(tool) {
+    let gated = server.is_gated(tool);
+    let read = !gated && server.is_read(tool);
+    // Enforce the wrap scope before touching the upstream or the gate. Warren —
+    // not the upstream MCP — is the source of truth for scope (mcp-proxy.md Q3a).
+    if gated || read {
+        if let Err(reason) = server.check_scope(gated, &args) {
+            return (
+                json!({"outcome": "denied", "tool": tool, "reason": reason}).to_string(),
+                true,
+            );
+        }
+    }
+    if gated {
         let actuator = format!("mcp:{}.{}", server.id, tool);
         let mut p = Proposal::new(actuator, args.clone()).source("agent:mcp");
         if let Some(d) = extract_draft(&args) {
@@ -163,7 +176,7 @@ fn call_tool(eng: &Engine, ws: &str, server: &McpServer, tool: &str, args: Value
             Err(e) => (format!("propose failed: {e}"), true),
         };
     }
-    if server.is_read(tool) {
+    if read {
         return match mcp_client::call_tool(server, tool, &args) {
             Ok(text) => (text, false),
             Err(e) => (format!("upstream call failed: {e}"), true),

@@ -22,11 +22,13 @@ pub fn run(reg: &Registry, ws_id: &str) -> Result<DoctorReport> {
         check_entrypoints(repo),
         check_gitignore(repo),
         check_state_dir(repo),
+        check_recall_index(repo),
     ];
     let mcp = read_mcp_json(repo);
     checks.push(check_warren_entry(ws, &mcp));
     checks.push(check_proxy_entries(ws, &mcp));
     checks.extend(check_unwrapped_outward(ws));
+    checks.extend(check_scope(ws));
     checks.extend(check_upstream_on_path(ws));
     Ok(DoctorReport {
         workspace: ws_id.to_string(),
@@ -78,6 +80,10 @@ pub fn fix(reg: &Registry, ws_id: &str, check_id: &str) -> Result<String> {
         "store.state-dir" => {
             std::fs::create_dir_all(repo.join("state"))?;
             Ok("created state/".into())
+        }
+        "memory.recall-index" => {
+            let n = crate::memory::MemoryIndex::open(repo)?.rebuild()?;
+            Ok(format!("rebuilt recall index ({n} memory docs)"))
         }
         "mcp.warren-entry" | "mcp.proxy-entries-match-registry" => {
             reg.regenerate_mcp_json(ws_id)?;
@@ -142,6 +148,49 @@ fn check_state_dir(repo: &Path) -> DoctorCheck {
         } else {
             "state/ is missing (durable export target)".into()
         },
+        Fix::Deterministic,
+    )
+}
+
+/// The memory recall index (FTS5 over `.agent/memory/**`) should mirror the MD on
+/// disk. Stale or missing → the agent's `memory_search` recall is incomplete. The
+/// deterministic fix rebuilds it from the MD (the source of truth). Read-only: never
+/// creates the index db just to check it.
+fn check_recall_index(repo: &Path) -> DoctorCheck {
+    use crate::memory::MemoryIndex;
+    let disk = crate::memory::disk_stats(repo).unwrap_or(crate::memory::IndexStats {
+        docs: 0,
+        chars: 0,
+    });
+    let db_present = MemoryIndex::db_path(repo).exists();
+    let (ok, detail) = if !db_present {
+        if disk.docs == 0 {
+            (true, "no memory yet; index will build on first write".into())
+        } else {
+            (
+                false,
+                format!("recall index missing ({} memory docs unindexed)", disk.docs),
+            )
+        }
+    } else {
+        match MemoryIndex::open(repo).and_then(|i| i.indexed_stats()) {
+            Ok(idx) if idx == disk => (true, format!("index fresh ({} docs)", idx.docs)),
+            Ok(idx) => (
+                false,
+                format!(
+                    "recall index stale (indexed {} docs / {} chars, disk has {} / {})",
+                    idx.docs, idx.chars, disk.docs, disk.chars
+                ),
+            ),
+            Err(e) => (false, format!("recall index unreadable: {e}")),
+        }
+    };
+    mk(
+        "memory.recall-index",
+        "Memory recall index mirrors the MD memory (.warren/index/)",
+        Severity::Warn,
+        ok,
+        detail,
         Fix::Deterministic,
     )
 }
@@ -238,6 +287,70 @@ fn check_unwrapped_outward(ws: &Workspace) -> Vec<DoctorCheck> {
                 )),
             ));
         }
+    }
+    out
+}
+
+/// Each wrapped server should restrict its conversations through an enforceable
+/// scope. Gated servers with no enforceable scope send to *any* conversation
+/// (gate-only, no scope limit); declared-but-unenforceable scope is advisory and
+/// silently does nothing. Both are warns the human should resolve.
+fn check_scope(ws: &Workspace) -> Vec<DoctorCheck> {
+    let dims = warren_types::scope_dimension_names().join(", ");
+    let mut out = Vec::new();
+    for s in &ws.mcp_servers {
+        let enforceable = s.wrap.has_enforceable_scope();
+        let declared = s.wrap.scope_declared();
+        let has_gated = !s.wrap.approval_tools.is_empty();
+        let (ok, detail, fix) = if enforceable {
+            (true, format!("scope enforced for '{}'", s.id), Fix::None)
+        } else if declared {
+            (
+                false,
+                format!(
+                    "'{}' declares a scope warren cannot enforce — it is advisory only. \
+                     Enforceable dimensions: {dims}.",
+                    s.id
+                ),
+                Fix::AgentPrompt(format!(
+                    "Server '{srv}' has a scope warren can't enforce. Re-express it using an \
+                     enforceable dimension ({dims}) — e.g. {{\"chats\": [\"<allowed-id>\"]}} — so \
+                     warren restricts which conversations the agent can reach and send to. Then \
+                     run doctor_check to confirm `mcp.scope.{srv}` is resolved.",
+                    srv = s.id
+                )),
+            )
+        } else if has_gated {
+            (
+                false,
+                format!(
+                    "'{}' gates outward tools but declares no scope — sends are gated but not \
+                     restricted to specific conversations.",
+                    s.id
+                ),
+                Fix::AgentPrompt(format!(
+                    "Server '{srv}' gates outward tools but has no scope, so the agent can target \
+                     any conversation (only the human gate limits it). Set an enforceable scope \
+                     ({dims}) — e.g. {{\"chats\": [\"<allowed-id>\"]}} — to restrict it. Then run \
+                     doctor_check to confirm `mcp.scope.{srv}`.",
+                    srv = s.id
+                )),
+            )
+        } else {
+            (
+                true,
+                format!("'{}' is read-only with no scope (observes all)", s.id),
+                Fix::None,
+            )
+        };
+        out.push(mk(
+            &format!("mcp.scope.{}", s.id),
+            &format!("Conversation scope enforced for '{}'", s.id),
+            Severity::Warn,
+            ok,
+            detail,
+            fix,
+        ));
     }
     out
 }

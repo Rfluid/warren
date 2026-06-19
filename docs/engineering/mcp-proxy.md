@@ -94,8 +94,33 @@ struct WrapPolicy {
   ships a default classification. For any other MCP the human sets `approval_tools`
   when registering — and the hard invariant still holds: a tool classified outward can
   never be `Auto` (enforced by `is_outward` / the gate, never relaxed by config).
-- **Scope** is intentionally generic JSON now; the precise enforcement shape (per-tool
-  arg rewriting vs allow-list filtering) is deferred — see open-questions.
+- **Scope** is a JSON object keyed by **enforceable dimensions** (resolves Q3a; see
+  "Scope enforcement" below). Keys outside the known set are stored but advisory only.
+
+## Scope enforcement (resolves Q3a)
+
+`WrapPolicy.scope` is enforced by `WrapPolicy::check_scope` (in `warren-types`), called
+on **every** mediated tool call — both reads and gated sends — before warren touches the
+upstream or the gate. Warren, not the upstream MCP, is the source of truth for scope.
+
+- **Shape.** `scope` is an object whose keys are enforceable *dimensions*, each mapping
+  to an allow-list of ids: `{"chats": ["x@s.whatsapp.net"], "channels": ["123"]}`. Each
+  dimension knows the upstream argument names that carry its id (`SCOPE_DIMENSIONS` in
+  `warren-types`): `chats` ← `chat`/`chat_id`/`chat_jid`/`jid`/`recipient`/`to`;
+  `channels` ← `channel`/`channel_id`/`channel_jid`. A dimension key warren does not
+  know (e.g. Jira `jql`) is **advisory only** — stored, never enforced; the doctor flags
+  it (`mcp.scope.<id>`).
+- **Rule.** For each active dimension (non-empty allow-list): any referenced id outside
+  the list → **denied** (reads and sends alike). A **gated** call that references no
+  in-scope id for any active dimension → **denied** (fail-closed: a send must target an
+  allowed conversation). A **read** that references no scoped id → **allowed**, so
+  discovery/pagination is not broken. No enforceable scope declared → allowed
+  (back-compat).
+- **Where.** The proxy (`proxy.rs` `call_tool`) enforces on the agent path; a denied call
+  returns `{"outcome":"denied","reason":…}`. `actuators.rs` (`mcp:*` branch) re-checks at
+  **execution time** as defense-in-depth — a human-approved call still cannot target an
+  out-of-scope conversation. The draft edit (`DRAFT_KEYS`) only changes message text, not
+  the target, so the target stays fixed and scope-checked from propose through execute.
 
 ## Approval-on-tool-call
 

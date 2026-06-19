@@ -83,6 +83,11 @@ pub fn execute(
                 std::fs::create_dir_all(parent)?;
             }
             std::fs::write(&dest, content)?;
+            // Keep the recall index fresh on the write path (best-effort — a failed
+            // index must never fail the durable MD write; reads self-heal anyway).
+            if let Ok(idx) = crate::memory::MemoryIndex::open(repo_path) {
+                let _ = idx.upsert_file(&safe);
+            }
             format!("memory written: .agent/memory/{safe}")
         }
         name if name.starts_with("mcp:") => {
@@ -101,6 +106,15 @@ pub fn execute(
             let mut args = req.payload.clone();
             if let Some(d) = req.draft.as_deref() {
                 apply_draft(&mut args, d);
+            }
+            // Defense-in-depth: re-enforce scope at execution time. The proxy
+            // already checked at propose time, but warren is the source of truth
+            // for scope, so a human-approved call still cannot target an
+            // out-of-scope conversation.
+            if let Err(reason) = server.check_scope(true, &args) {
+                return Err(Error::Invalid(format!(
+                    "mcp:{server_id}.{tool} blocked: {reason}"
+                )));
             }
             let out = crate::mcp_client::call_tool(server, tool, &args)?;
             format!("called {server_id}.{tool} → {out}")

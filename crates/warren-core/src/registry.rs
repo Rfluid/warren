@@ -140,6 +140,10 @@ impl Registry {
         store.set_config("workspace_id", &ws.id)?;
         store.export_text()?;
 
+        // Build the (empty) memory recall index so a fresh workspace ships with
+        // `.warren/index/` ready; it fills as memory is written / pulled.
+        crate::memory::MemoryIndex::open(&repo_path)?.rebuild()?;
+
         // First commit (+ optional remote).
         crate::sync::git_init_if_needed(&repo_path)?;
         if let Some(remote) = &git_remote {

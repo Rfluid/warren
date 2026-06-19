@@ -31,6 +31,29 @@ upstream directly. Read tools pass through (scoped); tools you mark as
 **`approval_tools`** become approval-queue items the human edits/approves. See the flow
 in [`mcp.md`](mcp.md).
 
+## Scope: restricting which conversations the agent can reach
+
+`scope` is a JSON object keyed by **enforceable dimensions**, each an allow-list of ids:
+
+```json
+{ "chats": ["55119999999@s.whatsapp.net"], "channels": ["1234567890"] }
+```
+
+Warren enforces this on **every** mediated call (reads and gated sends) — it is the
+source of truth for scope, not the upstream MCP:
+
+- A call referencing an id **outside** the allow-list is **denied** — reads and sends.
+- A **gated** send that targets **no** in-scope id is **denied** (fail-closed: a send
+  must name an allowed conversation).
+- A **read** with no scoped argument passes through (so listing/pagination still works).
+
+Each dimension matches a fixed set of upstream argument names: `chats` ←
+`chat`/`chat_id`/`chat_jid`/`jid`/`recipient`/`to`; `channels` ←
+`channel`/`channel_id`/`channel_jid`. A key warren doesn't know (e.g. Jira `jql`) is
+stored but **advisory only** — [`warren doctor`](doctor.md) flags it (`mcp.scope.<id>`)
+so you don't mistake it for enforced. Design:
+[`docs/engineering/mcp-proxy.md`](../docs/engineering/mcp-proxy.md) "Scope enforcement".
+
 ## What makes a "good" MCP for warren
 
 Pick servers that won't fight the agent's context window or the gate:

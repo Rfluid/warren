@@ -170,6 +170,25 @@ pub enum ReadTools {
     Explicit(Vec<String>),
 }
 
+/// Scope dimensions warren can enforce, mapped to the upstream tool-argument
+/// names that carry an id for that dimension. A `scope` entry keyed by the
+/// dimension (e.g. `{"chats": ["x@s.whatsapp.net"]}`) constrains any tool
+/// argument whose name is one of the dimension's aliases. Dimensions not listed
+/// here (e.g. Jira `jql`) are advisory only — stored but not enforced; the
+/// doctor flags them. See `docs/engineering/mcp-proxy.md`.
+const SCOPE_DIMENSIONS: &[(&str, &[&str])] = &[
+    (
+        "chats",
+        &["chat", "chat_id", "chat_jid", "jid", "recipient", "to"],
+    ),
+    ("channels", &["channel", "channel_id", "channel_jid"]),
+];
+
+/// Names of the scope dimensions warren can enforce (for docs / doctor hints).
+pub fn scope_dimension_names() -> Vec<&'static str> {
+    SCOPE_DIMENSIONS.iter().map(|(d, _)| *d).collect()
+}
+
 impl McpServer {
     /// Whether a tool call must pass the human gate (i.e. is an actuator).
     pub fn is_gated(&self, tool: &str) -> bool {
@@ -185,6 +204,94 @@ impl McpServer {
             ReadTools::Rest => true,
             ReadTools::Explicit(list) => list.iter().any(|t| t == tool),
         }
+    }
+
+    /// Enforce the wrap scope against a tool call's arguments. `gated` marks an
+    /// outward (approval) tool. `Ok(())` = in scope (including when no
+    /// enforceable scope is declared); `Err(reason)` = the call must be denied.
+    pub fn check_scope(&self, gated: bool, args: &serde_json::Value) -> Result<(), String> {
+        self.wrap.check_scope(gated, args)
+    }
+}
+
+impl WrapPolicy {
+    /// Whether the declared scope constrains at least one enforceable dimension.
+    pub fn has_enforceable_scope(&self) -> bool {
+        let Some(obj) = self.scope.as_object() else {
+            return false;
+        };
+        SCOPE_DIMENSIONS.iter().any(|(dim, _)| {
+            obj.get(*dim)
+                .and_then(serde_json::Value::as_array)
+                .map(|a| a.iter().any(|v| v.is_string()))
+                .unwrap_or(false)
+        })
+    }
+
+    /// Whether a non-empty `scope` was declared at all (even if unenforceable).
+    pub fn scope_declared(&self) -> bool {
+        match &self.scope {
+            serde_json::Value::Object(o) => !o.is_empty(),
+            serde_json::Value::Array(a) => !a.is_empty(),
+            serde_json::Value::Null => false,
+            _ => true,
+        }
+    }
+
+    /// Core scope check. For each enforceable dimension with a non-empty
+    /// allow-list, any referenced id outside the list is denied. A **gated**
+    /// call that references no in-scope id for any active dimension is denied
+    /// (fail-closed: a send must target an allowed conversation). A read with no
+    /// referenced id is allowed (so discovery/pagination is not broken).
+    pub fn check_scope(&self, gated: bool, args: &serde_json::Value) -> Result<(), String> {
+        let Some(scope) = self.scope.as_object() else {
+            return Ok(());
+        };
+        let mut any_active = false;
+        let mut in_scope_hit = false;
+        let mut active_dims: Vec<&str> = Vec::new();
+        for (dim, aliases) in SCOPE_DIMENSIONS {
+            let allowed: Vec<&str> = match scope.get(*dim).and_then(serde_json::Value::as_array) {
+                Some(a) => a.iter().filter_map(serde_json::Value::as_str).collect(),
+                None => continue,
+            };
+            if allowed.is_empty() {
+                continue;
+            }
+            any_active = true;
+            active_dims.push(dim);
+            for alias in *aliases {
+                let Some(v) = args.get(*alias) else { continue };
+                for val in value_strings(v) {
+                    if allowed.contains(&val.as_str()) {
+                        in_scope_hit = true;
+                    } else {
+                        return Err(format!(
+                            "out of scope: {dim} '{val}' is not in the allowed set"
+                        ));
+                    }
+                }
+            }
+        }
+        if gated && any_active && !in_scope_hit {
+            return Err(format!(
+                "out of scope: this gated call targets no allowed {} (scope requires an in-scope target)",
+                active_dims.join("/")
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// All string values a scope-relevant argument can hold: a bare string, or the
+/// string elements of an array (e.g. a multi-recipient send).
+fn value_strings(v: &serde_json::Value) -> Vec<String> {
+    match v {
+        serde_json::Value::String(s) => vec![s.clone()],
+        serde_json::Value::Array(a) => {
+            a.iter().filter_map(|x| x.as_str().map(String::from)).collect()
+        }
+        _ => Vec::new(),
     }
 }
 
@@ -558,6 +665,78 @@ mod tests {
         assert!(s.is_gated("send_message"));
         assert!(!s.is_read("send_message"));
         assert!(s.is_read("list_messages"));
+    }
+
+    fn scoped_server(scope: serde_json::Value) -> McpServer {
+        McpServer {
+            id: "whatsapp".into(),
+            command: "wa-mcp".into(),
+            args: vec![],
+            env: BTreeMap::new(),
+            wrap: WrapPolicy {
+                approval_tools: vec!["send_message".into()],
+                read_tools: ReadTools::Rest,
+                scope,
+            },
+        }
+    }
+
+    #[test]
+    fn scope_allows_in_scope_and_denies_out_of_scope() {
+        let s = scoped_server(serde_json::json!({"chats": ["x@s", "y@s"]}));
+        // Gated send to an allowed chat → ok.
+        assert!(s
+            .check_scope(true, &serde_json::json!({"chat": "x@s", "message": "hi"}))
+            .is_ok());
+        // Gated send to a chat outside the set → denied.
+        assert!(s
+            .check_scope(true, &serde_json::json!({"chat": "z@s", "message": "hi"}))
+            .is_err());
+        // Read referencing an out-of-scope chat → denied.
+        assert!(s
+            .check_scope(false, &serde_json::json!({"chat": "z@s"}))
+            .is_err());
+    }
+
+    #[test]
+    fn scope_fail_closed_on_gated_without_target() {
+        let s = scoped_server(serde_json::json!({"chats": ["x@s"]}));
+        // Gated call with no chat arg at all → denied (must target an in-scope chat).
+        assert!(s
+            .check_scope(true, &serde_json::json!({"message": "hi"}))
+            .is_err());
+        // Read with no chat arg → allowed (discovery/pagination not broken).
+        assert!(s.check_scope(false, &serde_json::json!({})).is_ok());
+    }
+
+    #[test]
+    fn scope_alias_and_array_targets() {
+        let s = scoped_server(serde_json::json!({"chats": ["x@s", "y@s"]}));
+        // `recipient` is an alias for the chats dimension.
+        assert!(s
+            .check_scope(true, &serde_json::json!({"recipient": "y@s", "text": "hi"}))
+            .is_ok());
+        // Multi-recipient array: one out of scope → denied.
+        assert!(s
+            .check_scope(true, &serde_json::json!({"to": ["x@s", "z@s"]}))
+            .is_err());
+    }
+
+    #[test]
+    fn scope_absent_or_unenforceable_allows() {
+        // No scope → always ok.
+        let none = scoped_server(serde_json::Value::Null);
+        assert!(none
+            .check_scope(true, &serde_json::json!({"chat": "anything"}))
+            .is_ok());
+        assert!(!none.wrap.has_enforceable_scope());
+        // Unknown dimension (jql) → advisory only, not enforced.
+        let jql = scoped_server(serde_json::json!({"jql": "project = X"}));
+        assert!(jql
+            .check_scope(true, &serde_json::json!({"chat": "anything"}))
+            .is_ok());
+        assert!(!jql.wrap.has_enforceable_scope());
+        assert!(jql.wrap.scope_declared());
     }
 
     #[test]

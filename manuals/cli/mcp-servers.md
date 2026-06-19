@@ -44,7 +44,10 @@ warren mcp wrap work whatsapp \
 
 - `--approval-tool` (repeatable) → tools that must pass the human gate. **Fail closed:**
   anything you don't classify as read is treated as gated.
-- `--scope` → JSON warren enforces (allowed chats/channels/JQL).
+- `--scope` → JSON allow-list warren **enforces** on reads and sends. Keyed by
+  enforceable dimensions — `chats` and `channels` (an out-of-scope id is denied; a gated
+  send must target an in-scope id). Other keys (e.g. `jql`) are advisory only; `warren
+  doctor` flags them. See [`../mcp-servers.md`](../mcp-servers.md) "Scope".
 
 Adding/wrapping regenerates `.mcp.json` so the agent reaches the server **only** through
 `warren-mcp proxy <id>`.

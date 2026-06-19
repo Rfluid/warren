@@ -22,6 +22,7 @@ pub mod doctor;
 pub mod engine;
 pub mod error;
 pub mod mcp_client;
+pub mod memory;
 pub mod registry;
 pub mod runner;
 pub mod scheduler;

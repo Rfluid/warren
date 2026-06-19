@@ -60,6 +60,7 @@ Engine API (the boundary; surfaces are thin over it):
 | `mcp.warren-entry` | `.mcp.json` exists and wires `warren` with the correct `WARREN_WORKSPACE`. | Deterministic (rewrite). |
 | `mcp.proxy-entries-match-registry` | every registered `McpServer` has a proxy entry; **no direct un-proxied comms MCP** (gate/scope bypass). | Deterministic (regenerate). |
 | `mcp.no-unwrapped-outward` | no upstream outward tool is left out of `approval_tools` (security). | AgentPrompt (needs human judgment on classification). |
+| `mcp.scope.<id>` | each wrapped server restricts conversations via an **enforceable** scope (`chats`/`channels`); warns when a gated server has no scope, or declares a scope warren can't enforce (advisory only). | AgentPrompt (set an enforceable scope). |
 | `mcp.upstream-on-path` | each `McpServer.command` resolves on `PATH`. | AgentPrompt (install/fix command). |
 | `mcp.upstream-reconnect-safe` | server is flagged reconnect-safe (re-spawn-on-approve assumption). | AgentPrompt. |
 | `contract.entrypoints` | `AGENTS.md` / `AGENT.md` / `CLAUDE.md` present. | Deterministic (scaffold). |

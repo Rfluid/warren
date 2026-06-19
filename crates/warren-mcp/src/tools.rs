@@ -107,6 +107,14 @@ pub fn list() -> Value {
         })),
         tool("sync_status", "Git status of the workspace.", json!({"type": "object", "properties": {}})),
         tool("workspace_info", "Details of the workspace this server is scoped to.", json!({"type": "object", "properties": {}})),
+        tool("memory_search", "Full-text (BM25) search over the workspace's MD memory (facts/patterns/lessons). Read-only recall: returns the most relevant memory files with snippets. Recall with this instead of loading whole memory files into context.", json!({
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Free-text query; words are matched against memory content."},
+                "limit": {"type": "integer", "description": "Max hits (default 10)."}
+            },
+            "required": ["query"]
+        })),
         tool("actuator_propose",
             "Propose an actuator call through the approval gate. Internal calls (git.commit, task.*, memory.write) auto-fire; outward sends (*.send, jira.comment/transition, email.send) ALWAYS queue for human approval — you cannot send them yourself.",
             json!({
@@ -245,6 +253,12 @@ pub fn call(eng: &Engine, ws: &str, name: &str, args: &Value) -> Result<String, 
         }
         "sync_status" => Ok(eng.sync_status(ws).map_err(map)?),
         "workspace_info" => Ok(to_text(eng.get_workspace(ws).map_err(map)?)),
+        "memory_search" => {
+            let query = req_str(args, "query")?;
+            let limit = i64_or(args, "limit", 10);
+            let hits = eng.memory_search(ws, query, limit).map_err(map)?;
+            Ok(json!({"query": query, "hits": hits}).to_string())
+        }
         "actuator_propose" => {
             let actuator = req_str(args, "actuator")?.to_string();
             let payload = args.get("payload").cloned().unwrap_or_else(|| json!({}));

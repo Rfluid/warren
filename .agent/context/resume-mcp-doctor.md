@@ -104,9 +104,12 @@ CLI gotcha: `--arg=--flag` must use `=` for leading-dash values (clap). `--env=K
 
 - `SensorKind`/`Sensor`/`cursors` table still present (additive). Removal + migration is a
   follow-up — see `docs/planning/roadmap.md` "Remaining".
-- Scope enforcement (`WrapPolicy.scope`) is **stored but not yet enforced** by the proxy
-  (open-question Q3a). Today gating = `approval_tools` only; scope is advisory. If you wire
-  enforcement, add a doctor check + update mcp-proxy.md.
+- ~~Scope enforcement (`WrapPolicy.scope`) is stored but not yet enforced~~ **DONE
+  (2026-06-19, Q3a resolved).** `WrapPolicy::check_scope` (warren-types) enforces
+  `chats`/`channels` allow-lists on reads + gated sends; proxy `call_tool` + `actuators.rs`
+  (defense-in-depth) call it; doctor check `mcp.scope.<id>`. Unknown dims (e.g. `jql`)
+  advisory only. See `docs/engineering/mcp-proxy.md` "Scope enforcement". Optional future:
+  argument *rewriting* (clamp instead of reject).
 - Draft write-back on approve is heuristic (`actuators.rs` `DRAFT_KEYS` =
   message/body/text/content). Real MCPs may use other arg names — verify per server.
 - `mcp_client` re-spawns the upstream per call (no daemon); assumes reconnect-safe. Fine

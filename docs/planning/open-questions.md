@@ -43,9 +43,15 @@ Resolve before or during the step that depends on them.
   → `docs/engineering/mcp-proxy.md`, `docs/engineering/doctor.md`.
 
   Follow-on sub-questions opened by this resolution:
-  - **Q3a — scope enforcement shape.** How does the proxy enforce `WrapPolicy.scope`?
-    Per-tool argument rewriting (clamp/reject ids) vs filtering the tool list vs both.
-    Likely per-MCP. Deferred — the user will tackle fine-grained scope as a later option.
+  - **Q3a — RESOLVED (2026-06-19): scope enforcement shape.** `WrapPolicy.scope` is an
+    object keyed by enforceable *dimensions* (`chats`, `channels`), each mapping to an
+    allow-list of ids. `WrapPolicy::check_scope` (warren-types) **rejects** out-of-scope
+    ids on reads and sends, and fail-closes a gated call that targets no in-scope id;
+    reads with no scoped arg pass (no list filtering needed). Enforced in the proxy
+    (`call_tool`) and re-checked in `actuators.rs` on approve (defense-in-depth). Unknown
+    dimensions (e.g. Jira `jql`) are advisory; the doctor flags them (`mcp.scope.<id>`).
+    → `docs/engineering/mcp-proxy.md` "Scope enforcement". Future: per-tool argument
+    *rewriting* (clamp rather than reject) remains optional.
   - **Q3b — tool classification for non-recommended MCPs.** Warren ships defaults for
     recommended MCPs; for others the human sets `approval_tools`. How to make that safe
     by default (fail-closed: unknown tool treated as gated until classified)?
