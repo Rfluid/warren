@@ -326,10 +326,13 @@ impl Engine {
     pub fn tick(&self, ws: &str) -> Result<Vec<(Schedule, RunResult)>> {
         let workspace = self.registry.get(ws)?.clone();
         let command = self.registry.agent_command(&workspace);
+        let kind = self.registry.agent_kind(&workspace);
         let store = self.store(ws)?;
         let mut fired = Vec::new();
         for mut s in scheduler::due(&store, None)? {
-            let result = runner::run_agent(&workspace, &command, &s.command)?;
+            // Name the session after the schedule so it's recognizable in
+            // Claude's `/resume` picker and the run audit.
+            let result = runner::run_agent(&workspace, &command, kind, &s.name, &s.command)?;
             s.last_run = Some(now());
             store.upsert_schedule(&s)?;
             fired.push((s, result));
@@ -343,7 +346,8 @@ impl Engine {
     pub fn run(&self, ws: &str, prompt: &str) -> Result<RunResult> {
         let workspace = self.registry.get(ws)?.clone();
         let command = self.registry.agent_command(&workspace);
-        runner::run_agent(&workspace, &command, prompt)
+        let kind = self.registry.agent_kind(&workspace);
+        runner::run_agent(&workspace, &command, kind, "manual run", prompt)
     }
 
     // ---- sync (F8) ------------------------------------------------------

@@ -341,15 +341,31 @@ impl Registry {
         self.save()
     }
 
-    /// Resolve the launch command for a workspace's agent (explicit ref, else
-    /// the default agent, else the `claude` fallback so a run never dead-ends).
-    pub fn agent_command(&self, ws: &Workspace) -> String {
+    /// Resolve a workspace's agent: explicit `agent_ref`, else the default agent.
+    /// `None` when no agents are registered (the runner then falls back to a bare
+    /// `claude`, which is Claude Code — see [`Registry::agent_kind`]).
+    fn resolve_agent(&self, ws: &Workspace) -> Option<&Agent> {
         ws.agent_ref
             .as_deref()
             .and_then(|id| self.file.agents.iter().find(|a| a.id == id))
             .or_else(|| self.default_agent())
+    }
+
+    /// Resolve the launch command for a workspace's agent (explicit ref, else
+    /// the default agent, else the `claude` fallback so a run never dead-ends).
+    pub fn agent_command(&self, ws: &Workspace) -> String {
+        self.resolve_agent(ws)
             .map(|a| a.command.clone())
             .unwrap_or_else(|| "claude".to_string())
+    }
+
+    /// The kind of a workspace's resolved agent. Falls back to `ClaudeCode` to
+    /// match [`Registry::agent_command`]'s bare-`claude` fallback, so the runner
+    /// can gate Claude-specific launch flags (`--session-id`, `--name`) on it.
+    pub fn agent_kind(&self, ws: &Workspace) -> AgentKind {
+        self.resolve_agent(ws)
+            .map(|a| a.kind)
+            .unwrap_or(AgentKind::ClaudeCode)
     }
 
     /// Open the durable store for a workspace.
