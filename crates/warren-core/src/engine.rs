@@ -435,4 +435,104 @@ mod tests {
         assert!(repo.path().join("state").join("tasks.json").exists());
         assert!(repo.path().join("state").join("approvals.json").exists());
     }
+
+    #[test]
+    fn mcp_server_registers_regenerates_mcp_json_and_gates() {
+        use std::collections::BTreeMap;
+        use warren_types::{McpServer, ReadTools, WrapPolicy};
+
+        let home = tempdir().unwrap();
+        let repo = tempdir().unwrap();
+        std::env::set_var("WARREN_HOME", home.path());
+        let mut engine = Engine::open(home.path()).unwrap();
+        engine
+            .add_workspace("work", "Work", repo.path().to_str().unwrap(), None, None)
+            .unwrap();
+
+        engine
+            .add_mcp_server(
+                "work",
+                McpServer {
+                    id: "whatsapp".into(),
+                    command: "true".into(), // on PATH; never actually spawned here
+                    args: vec![],
+                    env: BTreeMap::new(),
+                    wrap: WrapPolicy {
+                        approval_tools: vec!["send_message".into()],
+                        read_tools: ReadTools::Rest,
+                        scope: serde_json::Value::Null,
+                    },
+                },
+            )
+            .unwrap();
+
+        // `.mcp.json` now wires a `warren-mcp proxy whatsapp` entry.
+        let mcp: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(repo.path().join(".mcp.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            mcp.pointer("/mcpServers/whatsapp/args/0").and_then(|v| v.as_str()),
+            Some("proxy")
+        );
+
+        // A wrapped act tool ALWAYS gates — never auto-fires, even though the
+        // default policy is Auto. (We don't approve it: that would spawn `true`.)
+        let proposed = engine
+            .propose(
+                "work",
+                Proposal::new(
+                    "mcp:whatsapp.send_message",
+                    serde_json::json!({"chat": "x", "message": "hi"}),
+                )
+                .draft("hi"),
+            )
+            .unwrap();
+        assert!(matches!(proposed, Proposed::Pending(_)));
+
+        // Removing the server drops its proxy entry again.
+        engine.remove_mcp_server("work", "whatsapp").unwrap();
+        let mcp: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(repo.path().join(".mcp.json")).unwrap(),
+        )
+        .unwrap();
+        assert!(mcp.pointer("/mcpServers/whatsapp").is_none());
+    }
+
+    #[test]
+    fn doctor_passes_on_scaffold_then_detects_and_fixes() {
+        use warren_types::CheckStatus;
+
+        let home = tempdir().unwrap();
+        let repo = tempdir().unwrap();
+        std::env::set_var("WARREN_HOME", home.path());
+        let mut engine = Engine::open(home.path()).unwrap();
+        engine
+            .add_workspace("work", "Work", repo.path().to_str().unwrap(), None, None)
+            .unwrap();
+
+        // A freshly-scaffolded workspace is healthy.
+        let report = engine.doctor("work").unwrap();
+        assert!(!report.has_failures(), "fresh scaffold should pass: {report:?}");
+
+        // Break the entrypoints → doctor flags it, fix repairs it.
+        std::fs::remove_file(repo.path().join("AGENTS.md")).unwrap();
+        let report = engine.doctor("work").unwrap();
+        let check = report
+            .checks
+            .iter()
+            .find(|c| c.id == "contract.entrypoints")
+            .unwrap();
+        assert_ne!(check.status, CheckStatus::Ok);
+
+        engine.doctor_fix("work", "contract.entrypoints").unwrap();
+        assert!(repo.path().join("AGENTS.md").exists());
+        let report = engine.doctor("work").unwrap();
+        assert!(report
+            .checks
+            .iter()
+            .find(|c| c.id == "contract.entrypoints")
+            .map(|c| c.status == CheckStatus::Ok)
+            .unwrap());
+    }
 }

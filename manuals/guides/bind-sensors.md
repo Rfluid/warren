@@ -1,17 +1,24 @@
 ---
 title: "Guide: bind sensors"
-status: current
+status: superseded
 version: 0.1.0
-last_updated: 2026-06-17
-last_verified: 2026-06-17
+last_updated: 2026-06-19
+last_verified: 2026-06-19
 source_refs:
   - path: crates/warren-core/src/sensors.rs
   - path: docs/product/user-flows.md
+  - path: docs/engineering/mcp-proxy.md
 owner: "@rfluid"
-tags: [manuals, guide, sensor]
+tags: [manuals, guide, sensor, superseded]
 ---
 
 # Bind sensors — choose what Warren sees (F2)
+
+> **Superseded by wrapped MCP servers.** A sensor is now a registered MCP server warren
+> fronts through its proxy — set it up with [`warren mcp`](../cli/mcp-servers.md) (concepts
+> in [`../mcp-servers.md`](../mcp-servers.md), design in
+> [`../../docs/engineering/mcp-proxy.md`](../../docs/engineering/mcp-proxy.md)). The
+> enum-based `warren sensor` flow below still works during migration but is being removed.
 
 Goal: scope exactly which conversations the workspace agent may observe.
 

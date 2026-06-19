@@ -93,7 +93,8 @@ See [../guides/sync.md](../guides/sync.md).
 
 ## Next
 
-- Bind a real sensor → [../guides/bind-sensors.md](../guides/bind-sensors.md)
+- Wrap a comms MCP (sensor/actuator) → [../mcp-servers.md](../mcp-servers.md), [../cli/mcp-servers.md](../cli/mcp-servers.md)
+- Check the workspace is well-formed → [../doctor.md](../doctor.md)
 - Use the desktop UI instead of the CLI → [../ui/desktop.md](../ui/desktop.md)
 - Understand the concepts → [../concepts.md](../concepts.md)
 
