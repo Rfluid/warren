@@ -2,8 +2,8 @@
 title: Memory index
 status: current
 version: 0.1.0
-last_updated: 2026-06-17
-last_verified: 2026-06-17
+last_updated: 2026-06-18
+last_verified: 2026-06-18
 source_refs: []
 owner: "@rfluid"
 tags: [memory, index]
@@ -15,7 +15,13 @@ tags: [memory, index]
 - [`warren-product-model`](facts/warren-product-model.md) — pinned product model: two-class trust, Task list, SQLite-durable-git-synced-as-text, agent-agnostic, cloud-split structural.
 
 ## Patterns
-- [`architecture-invariants`](patterns/architecture-invariants.md) — the five non-negotiable invariants (sensors never act, two-class approval gate, SQLite-durable-git-synced, no secrets in git, workspace isolation).
+- [`architecture-invariants`](patterns/architecture-invariants.md) — the non-negotiable invariants (sensors never act, two-class approval gate, SQLite-durable-git-synced, no secrets in git, workspace isolation; + comms-only-via-proxy, setup-change-adds-doctor-check — conventions 6/7).
+- [`warren-mcp-proxy-gate`](patterns/warren-mcp-proxy-gate.md) — sensors/actuators are upstream MCP servers fronted by `warren-mcp proxy`; reads pass through scoped, act tools → `mcp:<server>.<tool>` approvals; core re-spawns upstream on approve. `SensorKind` deprecated. (Q3 resolved.)
+- [`doctor-extensibility`](patterns/doctor-extensibility.md) — `warren doctor` checks a workspace; deterministic fix vs copyable agent-prompt; every setup change adds a check (conventions 7).
+- [`zed-style-copy-block`](patterns/zed-style-copy-block.md) — reusable selectable monospace block + copy button (GPUI) for agent prompts / launch commands; generalize the `render_agent_box` clipboard pattern.
+- [`ui-hands-off-to-user-terminal`](patterns/ui-hands-off-to-user-terminal.md) — F6 "Talk to warren" reveals folder + copies launch command; user runs the interactive session. Headless `-p` stays in CLI/scheduler. No portable terminal launcher on Linux.
+- [`destructive-op-mcp-parity`](patterns/destructive-op-mcp-parity.md) — internal destructive ops (task_delete, schedule_remove, doctor_fix) DO go on MCP; only outward acts / gate-bypass are barred from the agent (invariant 2).
+- [`gpui-multiline-textinput`](patterns/gpui-multiline-textinput.md) — mimic Zed's AutoHeight soft-wrap prompt editor on the custom gpui `TextInput` (`multiline` mode); the `editor` crate isn't portable, but `shape_text` + `WrappedLineLayout` + `with_content_mask` are enough.
 
 ## Lessons
 - [`sqlite-sys-pin-stable-rust`](lessons/sqlite-sys-pin-stable-rust.md) — pin `libsqlite3-sys =0.35` / `rusqlite 0.37`; newer sys uses unstable `cfg_select!` and won't build on stable rustc.
