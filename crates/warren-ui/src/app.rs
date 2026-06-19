@@ -1372,6 +1372,9 @@ impl Warren {
             .enumerate()
             .map(|(ix, s)| {
                 let id = s.id.clone();
+                let run_id = s.id.clone();
+                let toggle_id = s.id.clone();
+                let enabled = s.enabled;
                 card()
                     .child(
                         div()
@@ -1385,18 +1388,49 @@ impl Warren {
                                 format!("next {}", format::next_run_label(s)),
                                 theme::MUTED,
                             ))
+                            .children(if !enabled {
+                                Some(chip("paused", theme::GATE))
+                            } else {
+                                None
+                            })
                             .child(div().flex_1())
                             .child(faint(s.id.clone())),
                     )
                     .child(muted(format!("$ {}", format::truncate(&s.command, 160))))
-                    .child(div().flex().flex_row().gap_2().child(
-                        ghost(("sched-rm", ix), "Remove", theme::DANGER).on_click(cx.listener(
-                            move |this, _, _, cx| {
-                                this.state.remove_schedule(id.clone());
-                                cx.notify();
-                            },
-                        )),
-                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap_2()
+                            .child(
+                                ghost(("sched-run", ix), "Run now", theme::ACCENT).on_click(
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.state.run_schedule(run_id.clone());
+                                        cx.notify();
+                                    }),
+                                ),
+                            )
+                            .child(
+                                ghost(
+                                    ("sched-toggle", ix),
+                                    if enabled { "Pause" } else { "Resume" },
+                                    theme::GATE,
+                                )
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.state
+                                        .set_schedule_enabled(toggle_id.clone(), !enabled);
+                                    cx.notify();
+                                })),
+                            )
+                            .child(
+                                ghost(("sched-rm", ix), "Remove", theme::DANGER).on_click(
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.state.remove_schedule(id.clone());
+                                        cx.notify();
+                                    }),
+                                ),
+                            ),
+                    )
             })
             .collect::<Vec<_>>();
 

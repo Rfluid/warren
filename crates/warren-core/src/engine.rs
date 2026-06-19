@@ -323,6 +323,42 @@ impl Engine {
         Ok(())
     }
 
+    /// Pause or resume a schedule without deleting it. A paused (disabled)
+    /// entry stays in the workspace but is skipped on ticks until re-enabled.
+    pub fn set_schedule_enabled(&self, ws: &str, id: &str, enabled: bool) -> Result<Schedule> {
+        let store = self.store(ws)?;
+        let mut s = store
+            .list_schedules()?
+            .into_iter()
+            .find(|x| x.id == id)
+            .ok_or_else(|| Error::ScheduleNotFound(id.to_string()))?;
+        s.enabled = enabled;
+        store.upsert_schedule(&s)?;
+        Ok(s)
+    }
+
+    /// Run a single schedule immediately, regardless of whether it is due.
+    /// Updates `last_run` just like a scheduler tick would.
+    pub fn run_schedule(&self, ws: &str, id: &str) -> Result<(Schedule, RunResult)> {
+        let workspace = self.registry.get(ws)?.clone();
+        let command = self.registry.agent_command(&workspace);
+        let kind = self.registry.agent_kind(&workspace);
+        let store = self.store(ws)?;
+        let mut s = store
+            .list_schedules()?
+            .into_iter()
+            .find(|x| x.id == id)
+            .ok_or_else(|| Error::ScheduleNotFound(id.to_string()))?;
+        // Name the session after the schedule so it's recognizable in Claude's
+        // `/resume` picker and the run audit. Schedules launch interactively and
+        // detached (tmux) so the spawned session is resumable + picker-visible.
+        let result =
+            runner::spawn_detached(&workspace, &command, kind, &s.name, &s.command, &s.args)?;
+        s.last_run = Some(now());
+        store.upsert_schedule(&s)?;
+        Ok((s, result))
+    }
+
     /// Run all due schedules in a workspace once (one scheduler tick). Returns
     /// `(schedule, run result)` per fired entry.
     pub fn tick(&self, ws: &str) -> Result<Vec<(Schedule, RunResult)>> {

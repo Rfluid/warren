@@ -466,6 +466,39 @@ impl AppState {
         });
     }
 
+    pub fn set_schedule_enabled(&mut self, id: String, enabled: bool) {
+        let ws = match self.require_ws() {
+            Ok(w) => w,
+            Err(e) => return self.fail(e),
+        };
+        self.act(move |eng| {
+            let s = eng.set_schedule_enabled(&ws, &id, enabled)?;
+            let verb = if enabled { "Resumed" } else { "Paused" };
+            Ok(format!("{verb} schedule {} — {}", s.id, s.name))
+        });
+    }
+
+    pub fn run_schedule(&mut self, id: String) {
+        let ws = match self.require_ws() {
+            Ok(w) => w,
+            Err(e) => return self.fail(e),
+        };
+        self.act(move |eng| {
+            let (s, result) = eng.run_schedule(&ws, &id)?;
+            if result.success {
+                match &result.session_id {
+                    Some(sid) => Ok(format!(
+                        "Launched schedule {} — {} (resume: claude -r {sid})",
+                        s.id, s.name
+                    )),
+                    None => Ok(format!("Launched schedule {} — {}", s.id, s.name)),
+                }
+            } else {
+                Ok(format!("Schedule {} failed to launch.", s.name))
+            }
+        });
+    }
+
     pub fn tick(&mut self) {
         let ws = match self.require_ws() {
             Ok(w) => w,
