@@ -1,24 +1,26 @@
 ---
 title: "Warren — MCP proxy gate (wrapped MCP servers)"
-status: design
+status: current
 version: 0.1.0
-last_updated: 2026-06-18
-last_verified: 2026-06-18
+last_updated: 2026-06-19
+last_verified: 2026-06-19
 source_refs:
   - path: crates/warren-core/src/approval.rs
   - path: crates/warren-core/src/actuators.rs
+  - path: crates/warren-core/src/mcp_client.rs
   - path: crates/warren-core/src/registry.rs
+  - path: crates/warren-mcp/src/proxy.rs
   - path: crates/warren-mcp/src/tools.rs
   - path: docs/product/user-flows.md
 owner: "@rfluid"
-tags: [docs, architecture, mcp, sensors, design]
+tags: [docs, architecture, mcp, sensors]
 ---
 
 # MCP proxy gate
 
-> **Status: design (not yet implemented).** This doc fixes the architecture before
-> the Rust lands. It resolves open-question **Q3** (MCP transport for
-> sensors/actuators). Tracking: `docs/planning/roadmap.md`.
+> **Status: implemented** (roadmap Steps 7–8, 2026-06-19). Resolves open-question
+> **Q3** (MCP transport for sensors/actuators). The legacy enum-based sensor path
+> still exists alongside (additive migration).
 
 ## Why
 

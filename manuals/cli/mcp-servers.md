@@ -1,36 +1,38 @@
 ---
 title: "CLI: warren mcp (register + wrap MCP servers)"
-status: design
+status: current
 version: 0.1.0
-last_updated: 2026-06-18
-last_verified: 2026-06-18
+last_updated: 2026-06-19
+last_verified: 2026-06-19
 source_refs:
+  - path: crates/warren-cli/src/main.rs
   - path: docs/engineering/mcp-proxy.md
 owner: "@rfluid"
-tags: [manuals, cli, mcp, sensors, design]
+tags: [manuals, cli, mcp, sensors]
 ---
 
 # `warren mcp`
 
-> **Status: design (command not yet shipped).** Replaces `warren sensor`
-> ([`sensor.md`](sensor.md)). Design:
+> Replaces `warren sensor` ([`sensor.md`](sensor.md)). Design:
 > [`docs/engineering/mcp-proxy.md`](../../docs/engineering/mcp-proxy.md). Choosing a
 > server: [`../mcp-servers.md`](../mcp-servers.md).
 
 Register an upstream MCP server and tell warren how to **wrap** it — scope + which tools
 are gated. A wrapped read-only server is a **sensor**; its gated tools are **actuators**.
 
-## `warren mcp add <workspace> <id> -- <command...>`
+## `warren mcp add <workspace> <id> <command> [--arg=… --env=K=V]`
 
 ```bash
-warren mcp add work whatsapp -- whatsapp-mcp --session /path/to/session
+warren mcp add work whatsapp whatsapp-mcp --arg=--session --arg=/path/to/session --env=TOKEN=abc
 ```
 
 | Arg | Meaning |
 |---|---|
 | `<workspace>` | Workspace to register the server in. |
 | `<id>` | Short id (becomes the `.mcp.json` proxy entry name, e.g. `whatsapp`). |
-| `<command...>` | The upstream MCP launch command (after `--`). Env via repeated `--env K=V`. |
+| `<command>` | The upstream MCP launch program. |
+| `--arg=<v>` | One argument to the program (repeatable). Use `=` so leading-dash values parse. |
+| `--env=K=V` | One environment var (repeatable). |
 
 Then set the wrap policy:
 

@@ -2,8 +2,8 @@
 title: "UI: the desktop app"
 status: current
 version: 0.1.0
-last_updated: 2026-06-18
-last_verified: 2026-06-18
+last_updated: 2026-06-19
+last_verified: 2026-06-19
 source_refs:
   - path: crates/warren-ui/src/app.rs
   - path: crates/warren-ui/src/app/state.rs
@@ -55,12 +55,10 @@ engine can't open, you get a clean error instead of a window-thread panic.
 | **Approvals** | The gate. See each pending request, **edit the draft** inline, **approve** (fires / sends on the wire) or **reject**. Outward sends — including wrapped-MCP act tools (`mcp:<server>.<tool>`) — always appear here. |
 | **Tasks** | Browse tasks; set **state**; toggle **trust** (auto ↔ checkpoint); **delete** a task (red button, irreversible). Includes a collapsible **Talk to warren** box (reveal folder + copy interactive launch command, flow F6). |
 | **Schedules** | Add / remove schedules and **tick** the workspace to fire due ones. |
-| **MCP servers** *(planned)* | Register an upstream comms MCP, set its **scope** and **approval_tools**; warren proxies it so reads observe within scope and act tools gate. Replaces the old Sensors pane. See [`../mcp-servers.md`](../mcp-servers.md). |
-| **Doctor** *(planned)* | One row per workspace check: **Fix** button for deterministic problems, a **copyable agent prompt** (Zed-style select+copy) for the rest. See [`../doctor.md`](../doctor.md). |
+| **MCP servers** | Register an upstream comms MCP (id + command + comma-separated gated tools), **remove** one; warren proxies it so reads observe within scope and act tools gate. Full args/env via the CLI. See [`../mcp-servers.md`](../mcp-servers.md). |
+| **Doctor** | **Run doctor**; one row per workspace check with a **Fix** button for deterministic problems and a **copyable agent prompt** (Zed-style select+copy) for the rest. See [`../doctor.md`](../doctor.md). |
+| **Sensors** | Legacy read-only view of enum-based sensor bindings (superseded by MCP servers). |
 | **Sync & Health** | Git sync (commit / push / pull / status) and docker compose health (up / down / restart / status). |
-
-> The **MCP servers** and **Doctor** panes are designed but not yet shipped (roadmap
-> Steps 7/9). The current build still shows a read-only **Sensors** pane.
 
 Everything here maps 1:1 to a CLI command group — see the
 [CLI reference](../README.md#cli-reference-per-command-group) for the exact

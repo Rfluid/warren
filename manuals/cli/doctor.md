@@ -1,44 +1,44 @@
 ---
 title: "CLI: warren doctor"
-status: design
+status: current
 version: 0.1.0
-last_updated: 2026-06-18
-last_verified: 2026-06-18
+last_updated: 2026-06-19
+last_verified: 2026-06-19
 source_refs:
+  - path: crates/warren-cli/src/main.rs
   - path: docs/engineering/doctor.md
 owner: "@rfluid"
-tags: [manuals, cli, doctor, design]
+tags: [manuals, cli, doctor]
 ---
 
 # `warren doctor`
 
-> **Status: design (command not yet shipped).** Design:
-> [`docs/engineering/doctor.md`](../../docs/engineering/doctor.md). Overview:
+> Design: [`docs/engineering/doctor.md`](../../docs/engineering/doctor.md). Overview:
 > [`../doctor.md`](../doctor.md).
 
 Check whether a workspace is well-formed, and fix what's safely fixable.
 
-## `warren doctor <workspace>`
+## `warren doctor check <workspace>`
 
 ```bash
-warren doctor work
-# ✔ mcp.warren-entry           .mcp.json wires warren (WARREN_WORKSPACE=work)
-# ✖ mcp.proxy-entries-match    whatsapp is registered but not proxied in .mcp.json   [fix]
-# ⚠ mcp.no-unwrapped-outward   discord__delete_message is not in approval_tools      [agent]
+warren doctor check work
+# ✔ mcp.warren-entry                 warren entry correct
+# ✖ mcp.upstream-on-path.whatsapp    `whatsapp-mcp` not found on PATH   [agent]
+# ⚠ mcp.no-unwrapped-outward.discord no approval_tools — every tool ungated  [agent]
 # ...
-# 1 error, 1 warning — exit 1
+# 1 error(s), 1 warning(s)
 ```
 
 - Prints one line per check: `status  id  detail  [fix|agent]`.
 - `[fix]` = deterministic, resolvable with `warren doctor fix`.
 - `[agent]` = needs the workspace agent; the prompt is printed (copy it to the agent).
-- **Exit non-zero** if any check is a failure — usable in CI / pre-flight scripts.
+- **Exit non-zero** if any check fails — usable in CI / pre-flight scripts.
 
 ## `warren doctor fix <workspace> <check-id>`
 
 ```bash
-warren doctor fix work mcp.proxy-entries-match
-# rewrote .mcp.json: added proxy entry for 'whatsapp'
+warren doctor fix work mcp.proxy-entries-match-registry
+# regenerated .mcp.json from the registry
 ```
 
 Only valid for `[fix]` (deterministic) checks. For `[agent]` checks, run the printed

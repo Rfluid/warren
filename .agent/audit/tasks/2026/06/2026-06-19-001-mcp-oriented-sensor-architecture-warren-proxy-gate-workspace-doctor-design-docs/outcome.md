@@ -7,8 +7,11 @@ ended: 2026-06-18
 # Outcome
 
 ## Result
-Done — design + docs only (no Rust, per locked scope). Architecture for MCP-oriented
-sensors/actuators (warren proxy gate) + workspace doctor is fixed in docs; resolves Q3.
+Done — design + docs AND the implementation (user later said "implement everything,
+YOLO"). MCP proxy gate + wrapped-server registry + workspace doctor are shipped across
+all four crates (commit f730209 on branch `feat/mcp-proxy-doctor`); docs reconciled to
+"implemented". Resolves Q3. Roadmap Steps 7–9 ✅. See steps.md for the build log + the
+end-to-end verification (fake upstream MCP).
 
 ## What shipped
 - NEW `docs/engineering/mcp-proxy.md`, `docs/engineering/doctor.md` (design specs).

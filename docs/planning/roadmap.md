@@ -2,8 +2,8 @@
 title: Warren — build roadmap
 status: current
 version: 0.1.0
-last_updated: 2026-06-18
-last_verified: 2026-06-18
+last_updated: 2026-06-19
+last_verified: 2026-06-19
 source_refs:
   - path: crates/warren-core/src/engine.rs
   - path: crates/warren-cli/src/main.rs
@@ -102,6 +102,16 @@ with conflict surfacing + DB rebuild (D3). Roadmap **Step 0 / Q1** (real
 multi-subscription auth spike) is still open — the credential-dir wiring is in
 place but the auth mechanics need verifying against a live Claude subscription.
 
-**Steps 7–9 (MCP proxy / approval-on-tool-call / doctor): design landed, code pending.**
-The architecture is fixed in `docs/engineering/mcp-proxy.md` + `doctor.md` (2026-06-18);
-implementation is the next build tranche.
+**Steps 7–9 (MCP proxy / approval-on-tool-call / doctor): implemented (2026-06-19).**
+- **Step 7 ✅** — `McpServer`/`WrapPolicy` in the registry; `warren-mcp proxy <id>` fronts
+  upstream MCPs (reads pass through scoped, act tools → approvals); `.mcp.json` emits
+  proxy entries. `is_outward("mcp:*")` keeps every wrapped act tool gated. `SensorKind`
+  kept alongside (additive — full removal still pending).
+- **Step 8 ✅** — `mcp_client` (stdio JSON-RPC) re-spawns the upstream on approve;
+  `actuators::execute` `mcp:*` branch applies the edited draft; `ApprovalRequest.feedback`
+  + reject-with-feedback.
+- **Step 9 ✅** — `doctor` engine + `warren doctor check|fix` + MCP `doctor_check`/
+  `doctor_fix` + UI Doctor tab (Fix buttons + copy-block).
+
+Remaining: `SensorKind`/`Sensor` removal + migration; richer scope enforcement (Q3a);
+recommended-MCP pins (`manuals/mcp-servers.md`).

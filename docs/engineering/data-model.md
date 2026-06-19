@@ -2,8 +2,8 @@
 title: Warren — data model & persistence
 status: current
 version: 0.1.0
-last_updated: 2026-06-18
-last_verified: 2026-06-18
+last_updated: 2026-06-19
+last_verified: 2026-06-19
 source_refs:
   - path: crates/warren-types/src/lib.rs
   - path: crates/warren-core/src/store.rs
@@ -84,10 +84,10 @@ The SQLite schema (per workspace) and the text serialization live in
 `crates/warren-core/src/store.rs`; tables are `tasks`, `approvals`, `schedules`,
 `config`, each exported to `state/<table>.json` on commit and rebuilt on pull.
 
-## Planned types — MCP servers (design, code pending)
+## MCP servers (the proxy gate)
 
 The sensor/actuator re-architecture ([`mcp-proxy.md`](mcp-proxy.md)) adds, in the
-workspace registry:
+workspace registry (machine-local, not git-synced):
 
 - **`McpServer`** `{ id, command, args, env, wrap }` — an upstream MCP that warren
   fronts via the proxy.

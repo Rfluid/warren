@@ -1,19 +1,20 @@
 ---
 title: "Workspace doctor — keep a workspace well-formed"
-status: design
+status: current
 version: 0.1.0
-last_updated: 2026-06-18
-last_verified: 2026-06-18
+last_updated: 2026-06-19
+last_verified: 2026-06-19
 source_refs:
+  - path: crates/warren-core/src/doctor.rs
   - path: docs/engineering/doctor.md
 owner: "@rfluid"
-tags: [manuals, doctor, design]
+tags: [manuals, doctor]
 ---
 
 # Doctor
 
-> **Status: design (feature not yet shipped).** Design:
-> [`docs/engineering/doctor.md`](../docs/engineering/doctor.md).
+> Design: [`docs/engineering/doctor.md`](../docs/engineering/doctor.md). CLI:
+> [`cli/doctor.md`](cli/doctor.md).
 
 `warren doctor` answers one question: **is this a well-formed warren workspace?** It
 checks the `.mcp.json` wiring (gate-safe?), the `.agent/` contract, `.gitignore`

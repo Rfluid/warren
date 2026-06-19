@@ -1,20 +1,22 @@
 ---
 title: "Warren — workspace doctor"
-status: design
+status: current
 version: 0.1.0
-last_updated: 2026-06-18
-last_verified: 2026-06-18
+last_updated: 2026-06-19
+last_verified: 2026-06-19
 source_refs:
-  - path: crates/warren-core/src/registry.rs
+  - path: crates/warren-core/src/doctor.rs
   - path: crates/warren-core/src/engine.rs
+  - path: crates/warren-mcp/src/tools.rs
   - path: docs/engineering/mcp-proxy.md
 owner: "@rfluid"
-tags: [docs, architecture, doctor, design]
+tags: [docs, architecture, doctor]
 ---
 
 # Workspace doctor
 
-> **Status: design (not yet implemented).** Tracking: `docs/planning/roadmap.md`.
+> **Status: implemented** (roadmap Step 9, 2026-06-19). Check ids below match
+> `crates/warren-core/src/doctor.rs`.
 
 ## Why
 

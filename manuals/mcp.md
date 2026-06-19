@@ -2,11 +2,12 @@
 title: "warren-mcp — the agent's tool surface"
 status: current
 version: 0.1.0
-last_updated: 2026-06-18
-last_verified: 2026-06-18
+last_updated: 2026-06-19
+last_verified: 2026-06-19
 source_refs:
   - path: crates/warren-mcp/src/main.rs
   - path: crates/warren-mcp/src/tools.rs
+  - path: crates/warren-mcp/src/proxy.rs
   - path: crates/warren-core/src/registry.rs
   - path: docs/engineering/mcp-proxy.md
 owner: "@rfluid"
@@ -23,10 +24,10 @@ It's the third surface alongside the CLI and UI ([README.md](README.md)), and
 the one that makes "talk to warren" ([guides/task-lifecycle.md](guides/task-lifecycle.md),
 F6) actually able to *act* through warren rather than just shell out.
 
-> **Planned (design): warren is the agent's *only* MCP.** `warren-mcp` also runs in a
-> **proxy mode** (`warren-mcp proxy <server>`) that fronts upstream comms MCPs
+> **Warren is the agent's *only* MCP.** `warren-mcp` also runs in a **proxy mode**
+> (`warren-mcp proxy <server>`) that fronts upstream comms MCPs
 > (WhatsApp/Discord/Jira), so every comms tool also passes warren's scope + gate. See
-> [Proxy mode](#proxy-mode-design) below and
+> [Proxy mode](#proxy-mode) below and
 > [`docs/engineering/mcp-proxy.md`](../docs/engineering/mcp-proxy.md).
 
 ## How it's wired (bootstrap)
@@ -80,8 +81,8 @@ workspaces — the permission boundary holds by construction.
 | `sync_status` | Git status. |
 | `workspace_info` | This workspace's record. |
 | `actuator_propose` (actuator, payload?, draft?, reason?) | Propose any actuator **through the gate**. |
-| `doctor_check` *(planned)* | Run the workspace doctor; return the check report. |
-| `doctor_fix` *(planned)* | Apply a deterministic doctor fix by check id. Internal-only (no outward act / no gate bypass), so it's allowed on MCP. |
+| `doctor_check` | Run the workspace doctor; return the check report. |
+| `doctor_fix` (check) | Apply a deterministic doctor fix by check id. Internal-only (no outward act / no gate bypass), so it's allowed on MCP. |
 
 ## What the agent CANNOT do (by design)
 
@@ -105,9 +106,9 @@ workspaces — the permission boundary holds by construction.
 
 So the agent drafts and proposes; the wire never fires without a human.
 
-## Proxy mode (design)
+## Proxy mode
 
-> **Not yet shipped.** Design: [`docs/engineering/mcp-proxy.md`](../docs/engineering/mcp-proxy.md).
+> Design: [`docs/engineering/mcp-proxy.md`](../docs/engineering/mcp-proxy.md).
 
 When you register an upstream comms MCP ([`mcp-servers.md`](mcp-servers.md)), warren
 adds a proxy entry to `.mcp.json`:

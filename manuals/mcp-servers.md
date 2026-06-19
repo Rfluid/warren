@@ -1,19 +1,22 @@
 ---
 title: "MCP servers — choosing, wrapping, and recommended servers"
-status: design
+status: current
 version: 0.1.0
-last_updated: 2026-06-18
-last_verified: 2026-06-18
+last_updated: 2026-06-19
+last_verified: 2026-06-19
 source_refs:
+  - path: crates/warren-cli/src/main.rs
   - path: docs/engineering/mcp-proxy.md
 owner: "@rfluid"
-tags: [manuals, mcp, sensors, design]
+tags: [manuals, mcp, sensors]
 ---
 
 # MCP servers
 
-> **Status: design (feature not yet shipped).** This is how warren *will* front comms
-> MCPs. Design: [`docs/engineering/mcp-proxy.md`](../docs/engineering/mcp-proxy.md).
+> How warren fronts comms MCPs. Design:
+> [`docs/engineering/mcp-proxy.md`](../docs/engineering/mcp-proxy.md). CLI:
+> [`cli/mcp-servers.md`](cli/mcp-servers.md).
+> Recommended-server pins are still TBD (the table below is a placeholder).
 
 In warren, a **sensor is a wrapped MCP server** and an **actuator is its gated tools**.
 You don't bind a hard-coded "Discord sensor"; you register a real MCP server, tell

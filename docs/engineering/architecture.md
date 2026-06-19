@@ -2,8 +2,8 @@
 title: Warren — architecture
 status: current
 version: 0.1.0
-last_updated: 2026-06-18
-last_verified: 2026-06-18
+last_updated: 2026-06-19
+last_verified: 2026-06-19
 source_refs:
   - path: Cargo.toml
   - path: crates/warren-types/src/lib.rs
@@ -94,13 +94,13 @@ human (via UI/CLI) is the only one who can approve. See [`mcp-proxy.md`](mcp-pro
 | `warren-mcp` | `warren-mcp` binary. Per-workspace MCP server (stdio JSON-RPC) — the agent's tool surface **and** the proxy (`proxy <server>`) fronting upstream comms MCPs. Reads + task/schedule management + actuator *propose*; never approve/reject. |
 | `warren-ui` | Desktop app built with **GPUI** (Zed's UI framework). Reads/writes core via the local API. |
 
-`warren-core` modules: `registry`, `store` (SQLite + text export), `approval`,
-`actuators`, `scheduler`, `runner`, `docker`, `sync`, and the `engine` façade (the API
-boundary). **Planned (design docs landed, code pending):** an `mcp-client` (re-spawn an
-upstream MCP to execute an approved `mcp:*` call), `doctor`, and the `McpServer`
-registry. The old in-process `sensors` module + `Sensor` trait are **deprecated** in
-favor of wrapped upstream MCP servers ([`mcp-proxy.md`](mcp-proxy.md)); the gate is
-unchanged because a wrapped act tool reuses `approval` verbatim.
+`warren-core` modules: `registry` (+ `McpServer` config), `store` (SQLite + text export),
+`approval`, `actuators` (incl. the `mcp:*` branch), `mcp_client` (re-spawns an upstream
+MCP to execute an approved `mcp:*` call), `doctor`, `scheduler`, `runner`, `docker`,
+`sync`, and the `engine` façade (the API boundary). The old in-process `sensors` module +
+`Sensor` trait are **deprecated** in favor of wrapped upstream MCP servers
+([`mcp-proxy.md`](mcp-proxy.md)); the gate is unchanged because a wrapped act tool reuses
+`approval` verbatim.
 
 ## Key design decisions
 
