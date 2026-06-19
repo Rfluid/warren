@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS schedules (
     name        TEXT NOT NULL,
     spec        TEXT NOT NULL,
     command     TEXT NOT NULL,
+    args        TEXT NOT NULL DEFAULT '[]',
     enabled     INTEGER NOT NULL DEFAULT 1,
     last_run    INTEGER,
     created_at  INTEGER NOT NULL
@@ -94,6 +95,11 @@ impl WorkspaceStore {
         // Migration for DBs created before `feedback` existed (F11). Ignored if
         // the column is already present.
         let _ = conn.execute("ALTER TABLE approvals ADD COLUMN feedback TEXT", []);
+        // Migration for DBs created before schedules carried agent args.
+        let _ = conn.execute(
+            "ALTER TABLE schedules ADD COLUMN args TEXT NOT NULL DEFAULT '[]'",
+            [],
+        );
         let mut store = WorkspaceStore {
             conn,
             workspace: workspace.clone(),
@@ -287,15 +293,16 @@ impl WorkspaceStore {
 
     pub fn upsert_schedule(&self, s: &Schedule) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO schedules (id,name,spec,command,enabled,last_run,created_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7)
+            "INSERT INTO schedules (id,name,spec,command,args,enabled,last_run,created_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8)
              ON CONFLICT(id) DO UPDATE SET
-               name=?2, spec=?3, command=?4, enabled=?5, last_run=?6",
+               name=?2, spec=?3, command=?4, args=?5, enabled=?6, last_run=?7",
             params![
                 s.id,
                 s.name,
                 serde_json::to_string(&s.spec)?,
                 s.command,
+                serde_json::to_string(&s.args)?,
                 s.enabled as i64,
                 s.last_run,
                 s.created_at,
@@ -515,6 +522,8 @@ fn row_to_schedule(r: &rusqlite::Row, ws: &WorkspaceId) -> rusqlite::Result<Sche
         spec: serde_json::from_str::<ScheduleSpec>(&spec_str)
             .unwrap_or(ScheduleSpec::EveryMinutes { minutes: 60 }),
         command: r.get("command")?,
+        args: serde_json::from_str(&r.get::<_, String>("args").unwrap_or_else(|_| "[]".into()))
+            .unwrap_or_default(),
         enabled: r.get::<_, i64>("enabled")? != 0,
         last_run: r.get("last_run")?,
         created_at: r.get("created_at")?,

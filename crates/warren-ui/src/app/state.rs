@@ -424,6 +424,7 @@ impl AppState {
         &mut self,
         name: String,
         command: String,
+        args: String,
         cadence: Cadence,
         every_minutes: String,
         daily_at: String,
@@ -446,8 +447,9 @@ impl AppState {
             },
         };
         let (name, command) = (name.trim().to_string(), command.trim().to_string());
+        let args: Vec<String> = args.split_whitespace().map(str::to_string).collect();
         self.act(move |eng| {
-            let s = eng.add_schedule(&ws, &name, spec, &command)?;
+            let s = eng.add_schedule(&ws, &name, spec, &command, args)?;
             Ok(format!("Added schedule {} — {}", s.id, s.name))
         });
         self.schedule_form_open = false;

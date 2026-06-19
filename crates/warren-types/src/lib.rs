@@ -524,6 +524,11 @@ pub struct Schedule {
     pub spec: ScheduleSpec,
     /// The prompt/command handed to the agent runner when due.
     pub command: String,
+    /// Extra CLI flags passed to the agent binary on each run (e.g.
+    /// `--dangerously-skip-permissions`). Inserted before warren's own
+    /// `--session-id`/`-p` flags.
+    #[serde(default)]
+    pub args: Vec<String>,
     pub enabled: bool,
     /// Last fired (unix seconds), or None if never.
     #[serde(default)]

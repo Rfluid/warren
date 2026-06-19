@@ -88,6 +88,7 @@ pub fn list() -> Value {
             "properties": {
                 "name": {"type": "string"},
                 "command": {"type": "string", "description": "Prompt handed to the agent when due."},
+                "args": {"type": "array", "items": {"type": "string"}, "description": "Extra CLI flags for the agent binary, e.g. [\"--dangerously-skip-permissions\"]."},
                 "every_minutes": {"type": "integer"},
                 "daily_at": {"type": "string", "description": "HH:MM in 24h UTC."}
             },
@@ -235,7 +236,8 @@ pub fn call(eng: &Engine, ws: &str, name: &str, args: &Value) -> Result<String, 
             let name = req_str(args, "name")?;
             let command = req_str(args, "command")?;
             let spec = schedule_spec(args)?;
-            let s = eng.add_schedule(ws, name, spec, command).map_err(map)?;
+            let extra = str_vec(args, "args");
+            let s = eng.add_schedule(ws, name, spec, command, extra).map_err(map)?;
             Ok(to_text(&s))
         }
         "schedule_remove" => {

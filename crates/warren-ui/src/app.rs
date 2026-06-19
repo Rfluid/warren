@@ -98,6 +98,7 @@ struct Warren {
     // Add-schedule form.
     sched_name: Entity<TextInput>,
     sched_command: Entity<TextInput>,
+    sched_args: Entity<TextInput>,
     sched_every: Entity<TextInput>,
     sched_daily: Entity<TextInput>,
 
@@ -136,6 +137,7 @@ impl Warren {
             task_detail: mk_multi(cx, "detail (optional)", 3, 10),
             sched_name: mk(cx, "name (e.g. nightly dep update)"),
             sched_command: mk_multi(cx, "prompt/command for the agent", 2, 8),
+            sched_args: mk(cx, "extra agent flags (space-separated, optional)"),
             sched_every: mk(cx, "minutes"),
             sched_daily: mk(cx, "HH:MM"),
             sensor_scope: mk(cx, "channel id / chat jid / JQL"),
@@ -1459,6 +1461,7 @@ impl Warren {
             .child(section_title("New schedule"))
             .child(field("Name", &self.sched_name))
             .child(field("Command", &self.sched_command))
+            .child(field("Agent flags", &self.sched_args))
             .child(self.render_cadence_picker(cx))
             .child(if every {
                 self.cadence_value_field("Run every", &self.sched_every, "minutes")
@@ -1475,14 +1478,16 @@ impl Warren {
                             cx.listener(|this, _, _, cx| {
                                 let name = this.sched_name.read(cx).content();
                                 let command = this.sched_command.read(cx).content();
+                                let args = this.sched_args.read(cx).content();
                                 let cadence = this.state.schedule_cadence;
                                 let every = this.sched_every.read(cx).content();
                                 let daily = this.sched_daily.read(cx).content();
                                 this.state
-                                    .add_schedule(name, command, cadence, every, daily);
+                                    .add_schedule(name, command, args, cadence, every, daily);
                                 if !this.state.status_is_error {
                                     this.sched_name.update(cx, |i, cx| i.clear(cx));
                                     this.sched_command.update(cx, |i, cx| i.clear(cx));
+                                    this.sched_args.update(cx, |i, cx| i.clear(cx));
                                 }
                                 cx.notify();
                             }),

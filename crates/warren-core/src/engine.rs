@@ -303,9 +303,10 @@ impl Engine {
         name: &str,
         spec: ScheduleSpec,
         command: &str,
+        args: Vec<String>,
     ) -> Result<Schedule> {
         let store = self.store(ws)?;
-        let s = scheduler::new_schedule(&ws.to_string(), name, spec, command);
+        let s = scheduler::new_schedule(&ws.to_string(), name, spec, command, args);
         store.upsert_schedule(&s)?;
         Ok(s)
     }

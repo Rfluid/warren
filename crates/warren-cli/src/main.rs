@@ -283,6 +283,10 @@ enum ScheduleCmd {
         every_minutes: Option<u64>,
         #[arg(long)]
         daily_at: Option<String>,
+        /// Extra CLI flag for the agent binary; repeatable
+        /// (e.g. --arg --dangerously-skip-permissions).
+        #[arg(long = "arg")]
+        args: Vec<String>,
     },
     List {
         workspace: String,
@@ -758,6 +762,7 @@ fn schedule(eng: &Engine, c: ScheduleCmd) -> Result<()> {
             command,
             every_minutes,
             daily_at,
+            args,
         } => {
             let spec = match (every_minutes, daily_at) {
                 (Some(m), None) => ScheduleSpec::EveryMinutes { minutes: m },
@@ -767,7 +772,7 @@ fn schedule(eng: &Engine, c: ScheduleCmd) -> Result<()> {
                 }
                 _ => anyhow::bail!("pass exactly one of --every-minutes or --daily-at HH:MM"),
             };
-            let s = eng.add_schedule(&workspace, &name, spec, &command)?;
+            let s = eng.add_schedule(&workspace, &name, spec, &command, args)?;
             println!("added schedule {} — {}", s.id, s.name);
         }
         ScheduleCmd::List { workspace } => {
@@ -777,8 +782,8 @@ fn schedule(eng: &Engine, c: ScheduleCmd) -> Result<()> {
             }
             for s in list {
                 println!(
-                    "{:<14} {:<20} {:?} enabled={} cmd={:?}",
-                    s.id, s.name, s.spec, s.enabled, s.command
+                    "{:<14} {:<20} {:?} enabled={} cmd={:?} args={:?}",
+                    s.id, s.name, s.spec, s.enabled, s.command, s.args
                 );
             }
         }
