@@ -59,13 +59,17 @@ enum Command {
     /// Supervise sidecar docker composes (e.g. the WhatsApp bridge).
     #[command(subcommand)]
     Docker(DockerCmd),
-    /// Run one scheduler tick in a workspace (fire due schedules).
-    Tick { workspace: String },
+    /// Run one scheduler tick (fire due schedules). With no workspace, ticks
+    /// every registered workspace — this is what the systemd timer invokes.
+    Tick { workspace: Option<String> },
     /// Run the workspace agent once with an ad-hoc prompt (F6).
     Run { workspace: String, prompt: String },
     /// Inspect / kill the live (tmux) agent sessions schedules spawn.
     #[command(subcommand)]
     Session(SessionCmd),
+    /// Install / remove the systemd user timer that fires schedules on a clock.
+    #[command(subcommand)]
+    Timer(TimerCmd),
 }
 
 #[derive(Subcommand)]
@@ -345,6 +349,20 @@ enum DockerCmd {
     Status { compose_file: String },
 }
 
+#[derive(Subcommand)]
+enum TimerCmd {
+    /// Write + enable the systemd user timer (fires `warren tick` every minute).
+    Install {
+        /// Tick interval in seconds (default 60).
+        #[arg(long, default_value_t = 60)]
+        interval: u64,
+    },
+    /// Disable + remove the systemd user timer.
+    Uninstall,
+    /// Show the timer's status + next fire time.
+    Status,
+}
+
 fn engine(cli: &Cli) -> Result<Engine> {
     Ok(match &cli.home {
         Some(h) => Engine::open(h)?,
@@ -367,21 +385,33 @@ fn main() -> Result<()> {
         Command::Sync(c) => sync(&eng, c)?,
         Command::Docker(c) => docker(&eng, c)?,
         Command::Tick { workspace } => {
-            let fired = eng.tick(&workspace)?;
-            if fired.is_empty() {
-                println!("no schedules due");
-            }
-            for (s, r) in fired {
-                let status = if r.success { "launched" } else { "FAILED to launch" };
-                println!("{status} {} ({})", s.name, s.id);
-                if let Some(sid) = &r.session_id {
-                    println!("  resume: claude -r {sid} (in the workspace folder)");
+            // One id → tick it. None → tick every workspace, so a single timer
+            // covers workspaces added after the timer was installed.
+            let targets: Vec<String> = match workspace {
+                Some(ws) => vec![ws],
+                None => eng.list_workspaces().iter().map(|w| w.id.clone()).collect(),
+            };
+            let multi = targets.len() != 1;
+            for ws in targets {
+                if multi {
+                    println!("# {ws}");
                 }
-                if let Some(t) = &r.tmux_session {
-                    println!("  live:   tmux attach -t {t}");
+                let fired = eng.tick(&ws)?;
+                if fired.is_empty() {
+                    println!("no schedules due");
                 }
-                if !r.success && !r.stderr.trim().is_empty() {
-                    eprintln!("  error:  {}", r.stderr.trim());
+                for (s, r) in fired {
+                    let status = if r.success { "launched" } else { "FAILED to launch" };
+                    println!("{status} {} ({})", s.name, s.id);
+                    if let Some(sid) = &r.session_id {
+                        println!("  resume: claude -r {sid} (in the workspace folder)");
+                    }
+                    if let Some(t) = &r.tmux_session {
+                        println!("  live:   tmux attach -t {t}");
+                    }
+                    if !r.success && !r.stderr.trim().is_empty() {
+                        eprintln!("  error:  {}", r.stderr.trim());
+                    }
                 }
             }
         }
@@ -399,8 +429,131 @@ fn main() -> Result<()> {
             }
         }
         Command::Session(c) => session(&eng, c)?,
+        Command::Timer(c) => timer(cli.home.as_deref(), c)?,
     }
     Ok(())
+}
+
+/// The systemd user unit basenames warren installs.
+const TIMER_UNIT: &str = "warren-tick.timer";
+const SERVICE_UNIT: &str = "warren-tick.service";
+
+/// `~/.config/systemd/user` — where user units live (honors `$XDG_CONFIG_HOME`).
+fn systemd_user_dir() -> Result<std::path::PathBuf> {
+    let base = std::env::var("XDG_CONFIG_HOME").map(std::path::PathBuf::from).or_else(|_| {
+        std::env::var("HOME").map(|h| std::path::Path::new(&h).join(".config"))
+    })?;
+    Ok(base.join("systemd").join("user"))
+}
+
+/// Run `systemctl --user <args>`, surfacing a clear error if the user manager
+/// isn't reachable (e.g. headless ssh without lingering).
+fn systemctl(args: &[&str]) -> Result<()> {
+    use std::process::Command as Proc;
+    let status = Proc::new("systemctl")
+        .arg("--user")
+        .args(args)
+        .status()
+        .map_err(|e| anyhow::anyhow!("could not run systemctl (--user): {e}"))?;
+    if !status.success() {
+        anyhow::bail!("systemctl --user {} failed", args.join(" "));
+    }
+    Ok(())
+}
+
+/// Install / remove / inspect the systemd user timer that drives `warren tick`.
+/// A single timer ticks *every* workspace, so schedules added later are covered
+/// without re-running install. We bake the installer's `PATH`/`SHELL` (and
+/// `WARREN_HOME` when overridden) into the service so the detached `claude`/
+/// `tmux` the tick spawns resolve exactly as they do in the user's terminal.
+fn timer(home_override: Option<&str>, c: TimerCmd) -> Result<()> {
+    use std::process::Command as Proc;
+    match c {
+        TimerCmd::Install { interval } => {
+            let dir = systemd_user_dir()?;
+            std::fs::create_dir_all(&dir)?;
+
+            let exe = std::env::current_exe()?;
+            let exe = exe.to_string_lossy();
+            let path = std::env::var("PATH").unwrap_or_default();
+            let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
+
+            // Carry the home override forward: explicit --home wins, else an
+            // ambient WARREN_HOME, else the service uses the default (~/.warren).
+            let home = home_override
+                .map(str::to_string)
+                .or_else(|| std::env::var("WARREN_HOME").ok());
+            let home_env = match &home {
+                Some(h) => format!("Environment=WARREN_HOME={h}\n"),
+                None => String::new(),
+            };
+
+            let service = format!(
+                "[Unit]\n\
+                 Description=Warren — fire due schedules across all workspaces\n\
+                 \n\
+                 [Service]\n\
+                 Type=oneshot\n\
+                 Environment=PATH={path}\n\
+                 Environment=SHELL={shell}\n\
+                 {home_env}\
+                 ExecStart={exe} tick\n"
+            );
+            let timer = format!(
+                "[Unit]\n\
+                 Description=Warren scheduler tick (every {interval}s)\n\
+                 \n\
+                 [Timer]\n\
+                 OnBootSec=30s\n\
+                 OnUnitActiveSec={interval}s\n\
+                 Persistent=true\n\
+                 \n\
+                 [Install]\n\
+                 WantedBy=timers.target\n"
+            );
+
+            std::fs::write(dir.join(SERVICE_UNIT), service)?;
+            std::fs::write(dir.join(TIMER_UNIT), timer)?;
+
+            systemctl(&["daemon-reload"])?;
+            systemctl(&["enable", "--now", TIMER_UNIT])?;
+
+            println!("installed {TIMER_UNIT} — ticking every {interval}s");
+            println!("  units:  {}", dir.display());
+            println!("  status: warren timer status");
+            println!(
+                "  note:   for ticks while logged out, run `loginctl enable-linger {}`",
+                std::env::var("USER").unwrap_or_default()
+            );
+            Ok(())
+        }
+        TimerCmd::Uninstall => {
+            // Best-effort disable; ignore failure if it was never enabled.
+            let _ = Proc::new("systemctl")
+                .args(["--user", "disable", "--now", TIMER_UNIT])
+                .status();
+            let dir = systemd_user_dir()?;
+            for unit in [TIMER_UNIT, SERVICE_UNIT] {
+                let p = dir.join(unit);
+                if p.exists() {
+                    std::fs::remove_file(&p)?;
+                }
+            }
+            systemctl(&["daemon-reload"])?;
+            println!("removed {TIMER_UNIT} + {SERVICE_UNIT}");
+            Ok(())
+        }
+        TimerCmd::Status => {
+            // Show the timer + the next scheduled fire; non-fatal if absent.
+            let _ = Proc::new("systemctl")
+                .args(["--user", "--no-pager", "status", TIMER_UNIT])
+                .status();
+            let _ = Proc::new("systemctl")
+                .args(["--user", "--no-pager", "list-timers", TIMER_UNIT])
+                .status();
+            Ok(())
+        }
+    }
 }
 
 fn session(eng: &Engine, c: SessionCmd) -> Result<()> {
