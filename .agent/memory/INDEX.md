@@ -2,8 +2,8 @@
 title: Memory index
 status: current
 version: 0.1.0
-last_updated: 2026-06-18
-last_verified: 2026-06-18
+last_updated: 2026-06-20
+last_verified: 2026-06-20
 source_refs: []
 owner: "@rfluid"
 tags: [memory, index]
@@ -13,6 +13,7 @@ tags: [memory, index]
 
 ## Facts
 - [`warren-product-model`](facts/warren-product-model.md) — pinned product model: two-class trust, Task list, SQLite-durable-git-synced-as-text, agent-agnostic, cloud-split structural.
+- [`systemd-rtc-wake-needs-root`](facts/systemd-rtc-wake-needs-root.md) — `WakeSystem=true` needs a root system timer (user timers can't wake); RTC wakes from suspend only, never power-off; logged-out ticks = `loginctl enable-linger`.
 
 ## Patterns
 - [`architecture-invariants`](patterns/architecture-invariants.md) — the non-negotiable invariants (sensors never act, two-class approval gate, SQLite-durable-git-synced, no secrets in git, workspace isolation; + comms-only-via-proxy, setup-change-adds-doctor-check — conventions 6/7).
