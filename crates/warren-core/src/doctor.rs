@@ -27,6 +27,9 @@ pub fn run(reg: &Registry, ws_id: &str) -> Result<DoctorReport> {
     let mcp = read_mcp_json(repo);
     checks.push(check_warren_entry(ws, &mcp));
     checks.push(check_proxy_entries(ws, &mcp));
+    if let Some(c) = check_direct_servers(&mcp) {
+        checks.push(c);
+    }
     checks.extend(check_unwrapped_outward(ws));
     checks.extend(check_scope(ws));
     checks.extend(check_upstream_on_path(ws));
@@ -222,45 +225,74 @@ fn check_proxy_entries(ws: &Workspace, mcp: &Option<Value>) -> DoctorCheck {
         .and_then(Value::as_object);
     let mut problems = Vec::new();
     match servers {
-        None => problems.push("`.mcp.json` has no mcpServers".to_string()),
+        None => {
+            if !ws.mcp_servers.is_empty() {
+                problems.push("`.mcp.json` has no mcpServers".to_string());
+            }
+        }
         Some(map) => {
-            // Every registered server must have a proxy entry.
+            // Every warren-wrapped server must be reached through its proxy stub.
             for s in &ws.mcp_servers {
                 match map.get(&s.id) {
                     None => problems.push(format!("'{}' registered but not in .mcp.json", s.id)),
                     Some(entry) => {
-                        let proxied = entry
-                            .pointer("/args/0")
-                            .and_then(Value::as_str)
-                            == Some("proxy");
+                        let proxied =
+                            entry.pointer("/args/0").and_then(Value::as_str) == Some("proxy");
                         if !proxied {
                             problems.push(format!("'{}' entry does not use `proxy` mode", s.id));
                         }
                     }
                 }
             }
-            // Any non-warren entry that isn't a registered server bypasses the gate.
-            for key in map.keys() {
-                if key != "warren" && !ws.mcp_servers.iter().any(|s| &s.id == key) {
-                    problems.push(format!(
-                        "'{key}' in .mcp.json is not a registered warren-proxied server (gate/scope bypass)"
-                    ));
-                }
-            }
         }
     }
     mk(
         "mcp.proxy-entries-match-registry",
-        "Comms MCPs are reached only through the warren proxy",
+        "Warren-wrapped MCPs are reached through the proxy",
         Severity::Error,
         problems.is_empty(),
         if problems.is_empty() {
-            "all servers proxied; no direct entries".into()
+            "all wrapped servers proxied".into()
         } else {
             problems.join("; ")
         },
         Fix::Deterministic,
     )
+}
+
+/// Direct (non-warren) MCP servers are **allowed**: the human may wire an MCP the
+/// agent reaches without warren's proxy (e.g. a read-only HTTP service like
+/// Sentry). Such servers bypass warren's gate + scope by design, so surface them
+/// as an informational note — never a failure. Returns `None` when there are none.
+fn check_direct_servers(mcp: &Option<Value>) -> Option<DoctorCheck> {
+    let map = mcp
+        .as_ref()
+        .and_then(|m| m.get("mcpServers"))
+        .and_then(Value::as_object)?;
+    let mut direct: Vec<&str> = map
+        .iter()
+        .filter(|(k, v)| {
+            k.as_str() != "warren"
+                && v.pointer("/args/0").and_then(Value::as_str) != Some("proxy")
+        })
+        .map(|(k, _)| k.as_str())
+        .collect();
+    if direct.is_empty() {
+        return None;
+    }
+    direct.sort_unstable();
+    Some(mk(
+        "mcp.direct-servers",
+        "Direct (non-warren) MCP servers",
+        Severity::Info,
+        true,
+        format!(
+            "reachable by the agent without warren's proxy — gate + scope do not apply: {}. \
+             Intended for read-only/external MCPs; wrap any that can send/edit.",
+            direct.join(", ")
+        ),
+        Fix::None,
+    ))
 }
 
 fn check_unwrapped_outward(ws: &Workspace) -> Vec<DoctorCheck> {

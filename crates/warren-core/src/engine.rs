@@ -582,6 +582,7 @@ mod tests {
                         read_tools: ReadTools::Rest,
                         scope: serde_json::Value::Null,
                     },
+                    cwd: None,
                 },
             )
             .unwrap();

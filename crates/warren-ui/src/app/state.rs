@@ -795,6 +795,7 @@ impl AppState {
                         read_tools: warren_types::ReadTools::Rest,
                         scope: serde_json::Value::Null,
                     },
+                    cwd: None,
                 },
             )?;
             Ok(format!("Registered MCP server '{id}' (.mcp.json regenerated)"))

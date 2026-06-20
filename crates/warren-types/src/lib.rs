@@ -45,7 +45,12 @@ pub struct Workspace {
     pub sensors: Vec<SensorBinding>,
     /// Upstream MCP servers warren fronts via the proxy gate (sensors/actuators).
     /// Read tools pass through (scoped); `wrap.approval_tools` gate as approvals.
-    #[serde(default)]
+    ///
+    /// Source of truth is the workspace `.mcp.json` `warrenServers` key, not the
+    /// registry: this field is populated from that file on load and is **never
+    /// serialized back** to `registry.json` (`skip_serializing`). Legacy
+    /// registry entries still deserialize (`default`) so they can be migrated.
+    #[serde(default, skip_serializing)]
     pub mcp_servers: Vec<McpServer>,
     /// Per-action approval policy.
     pub approval_policy: ApprovalPolicy,
@@ -121,24 +126,34 @@ pub struct Agent {
 /// An upstream MCP server warren fronts through its proxy gate
 /// (`warren-mcp proxy <id>`). A **sensor** is an `McpServer` whose tools are all
 /// reads; an **actuator** is the server's `wrap.approval_tools`. Warren — not the
-/// upstream MCP — is the source of truth for scope + the human gate. Machine-local
-/// (lives in the registry alongside the workspace), so launch config never enters
-/// git. See `docs/engineering/mcp-proxy.md`.
+/// upstream MCP — is the source of truth for scope + the human gate. The
+/// definition lives in the **workspace `.mcp.json`** under the `warrenServers`
+/// key (git-tracked, portable), not the machine-local registry. See
+/// `docs/engineering/mcp-proxy.md`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct McpServer {
     /// Short id; also the `.mcp.json` proxy entry name (e.g. "whatsapp").
     pub id: String,
-    /// Upstream MCP launch program (e.g. "whatsapp-mcp").
+    /// Upstream MCP launch program. Kept portable: a bare name resolved via
+    /// `PATH` (e.g. "node"), or a path relative to the workspace root.
     pub command: String,
-    /// Arguments passed to the upstream program.
+    /// Arguments passed to the upstream program. Relative paths resolve against
+    /// the workspace root (the child's working directory).
     #[serde(default)]
     pub args: Vec<String>,
     /// Environment for the upstream program (tokens, session paths, ...).
+    /// Values may contain `${VAR}` references expanded from the proxy
+    /// environment when loaded.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
     /// How warren wraps this server's tools.
     #[serde(default)]
     pub wrap: WrapPolicy,
+    /// Resolved workspace root used as the child's working directory when warren
+    /// spawns this upstream. Populated when loaded from `.mcp.json`; never
+    /// serialized (machine-local, derived).
+    #[serde(skip)]
+    pub cwd: Option<String>,
 }
 
 /// Which of a wrapped server's tools gate, which pass through, and the scope
@@ -666,6 +681,7 @@ mod tests {
                 read_tools: ReadTools::Rest,
                 scope: serde_json::Value::Null,
             },
+            cwd: None,
         };
         assert!(s.is_gated("send_message"));
         assert!(!s.is_read("send_message"));
@@ -683,6 +699,7 @@ mod tests {
                 read_tools: ReadTools::Rest,
                 scope,
             },
+            cwd: None,
         }
     }
 

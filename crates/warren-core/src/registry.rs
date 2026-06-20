@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use warren_types::{Agent, AgentKind, ApprovalPolicy, McpServer, SensorBinding, WrapPolicy, Workspace};
 
 use crate::error::{Error, Result};
+use crate::mcp_file;
 use crate::store::WorkspaceStore;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -67,7 +68,39 @@ impl Registry {
             });
             reg.save()?;
         }
+        reg.hydrate_mcp_servers()?;
         Ok(reg)
+    }
+
+    /// Populate each workspace's `mcp_servers` from its `.mcp.json` `warrenServers`
+    /// (the source of truth). Legacy servers still stored in `registry.json` are
+    /// migrated into `.mcp.json` once, then dropped (the field is
+    /// `skip_serializing`, so the next `save` removes them).
+    fn hydrate_mcp_servers(&mut self) -> Result<()> {
+        let list: Vec<(String, PathBuf, Vec<McpServer>)> = self
+            .file
+            .workspaces
+            .iter()
+            .map(|w| (w.id.clone(), PathBuf::from(&w.repo_path), w.mcp_servers.clone()))
+            .collect();
+        let mut migrated = false;
+        for (id, repo, legacy) in list {
+            if repo.is_dir() && !legacy.is_empty() && mcp_file::load_servers(&repo, &id)?.is_empty()
+            {
+                for s in &legacy {
+                    mcp_file::upsert_server(&repo, &id, s)?;
+                }
+                migrated = true;
+            }
+            let loaded = mcp_file::load_servers(&repo, &id)?;
+            if let Ok(w) = self.get_mut(&id) {
+                w.mcp_servers = loaded;
+            }
+        }
+        if migrated {
+            self.save()?;
+        }
+        Ok(())
     }
 
     pub fn home(&self) -> &Path {
@@ -193,41 +226,44 @@ impl Registry {
         if server.id == "warren" {
             return Err(Error::Invalid("'warren' is reserved for the core server".into()));
         }
-        let ws = self.get_mut(ws_id)?;
+        let ws = self.get(ws_id)?;
         if ws.mcp_servers.iter().any(|s| s.id == server.id) {
             return Err(Error::Invalid(format!(
                 "mcp server '{}' already registered",
                 server.id
             )));
         }
-        ws.mcp_servers.push(server);
-        self.save()?;
-        self.regenerate_mcp_json(ws_id)
+        let repo = PathBuf::from(&ws.repo_path);
+        mcp_file::upsert_server(&repo, ws_id, &server)?;
+        self.reload_mcp(ws_id, &repo)
     }
 
     /// Replace a registered server's wrap policy (scope + which tools gate).
     pub fn set_mcp_wrap(&mut self, ws_id: &str, server_id: &str, wrap: WrapPolicy) -> Result<()> {
-        let ws = self.get_mut(ws_id)?;
-        let s = ws
-            .mcp_servers
-            .iter_mut()
-            .find(|s| s.id == server_id)
-            .ok_or_else(|| Error::Invalid(format!("unknown mcp server '{server_id}'")))?;
-        s.wrap = wrap;
-        self.save()?;
-        self.regenerate_mcp_json(ws_id)
+        let ws = self.get(ws_id)?;
+        if !ws.mcp_servers.iter().any(|s| s.id == server_id) {
+            return Err(Error::Invalid(format!("unknown mcp server '{server_id}'")));
+        }
+        let repo = PathBuf::from(&ws.repo_path);
+        mcp_file::set_wrap(&repo, ws_id, server_id, &wrap)?;
+        self.reload_mcp(ws_id, &repo)
     }
 
     /// Remove a registered server + its `.mcp.json` proxy entry.
     pub fn remove_mcp_server(&mut self, ws_id: &str, server_id: &str) -> Result<()> {
-        let ws = self.get_mut(ws_id)?;
-        let before = ws.mcp_servers.len();
-        ws.mcp_servers.retain(|s| s.id != server_id);
-        if ws.mcp_servers.len() == before {
+        let ws = self.get(ws_id)?;
+        let repo = PathBuf::from(&ws.repo_path);
+        if !mcp_file::remove_server(&repo, ws_id, server_id)? {
             return Err(Error::Invalid(format!("unknown mcp server '{server_id}'")));
         }
-        self.save()?;
-        self.regenerate_mcp_json(ws_id)
+        self.reload_mcp(ws_id, &repo)
+    }
+
+    /// Re-read a workspace's `.mcp.json` `warrenServers` into its in-memory set.
+    fn reload_mcp(&mut self, ws_id: &str, repo: &Path) -> Result<()> {
+        let loaded = mcp_file::load_servers(repo, ws_id)?;
+        self.get_mut(ws_id)?.mcp_servers = loaded;
+        Ok(())
     }
 
     /// Resolve one registered MCP server's launch config.
@@ -240,16 +276,11 @@ impl Registry {
             .ok_or_else(|| Error::Invalid(format!("unknown mcp server '{server_id}'")))
     }
 
-    /// Rewrite `<repo>/.mcp.json` from the workspace's current server set:
-    /// always the `warren` core entry plus one `proxy <id>` entry per server.
+    /// Rewrite `<repo>/.mcp.json`'s managed `mcpServers` stubs from the current
+    /// `warrenServers`, preserving unmanaged entries.
     pub fn regenerate_mcp_json(&self, ws_id: &str) -> Result<()> {
         let ws = self.get(ws_id)?;
-        let json = mcp_json(ws);
-        std::fs::write(
-            Path::new(&ws.repo_path).join(".mcp.json"),
-            format!("{}\n", serde_json::to_string_pretty(&json)?),
-        )?;
-        Ok(())
+        mcp_file::regenerate(Path::new(&ws.repo_path), ws_id)
     }
 
     // ---- agents ---------------------------------------------------------
@@ -461,10 +492,11 @@ fn scaffold_workspace(repo_path: &Path, ws: &Workspace) -> Result<()> {
     write_if_absent(&repo_path.join("AGENT.md"), "See AGENTS.md.\n")?;
     write_if_absent(&repo_path.join("CLAUDE.md"), "See AGENTS.md.\n")?;
 
-    // Wire the per-workspace warren MCP server (+ any proxied upstreams).
-    // Portable on purpose: only ids are baked in (machine-local `$WARREN_HOME` and
-    // the upstream launch config stay in the registry, never the repo), so this
-    // file is safe to commit and sync across machines.
+    // Wire the per-workspace warren MCP server. A fresh workspace has no proxied
+    // upstreams yet; they are added later under the `.mcp.json` `warrenServers`
+    // key (see `mcp_file`). Portable on purpose: only ids are baked in (the
+    // machine-local `$WARREN_HOME` is resolved at runtime), so this file is safe
+    // to commit and sync across machines.
     write_if_absent(
         &repo_path.join(".mcp.json"),
         &format!("{}\n", serde_json::to_string_pretty(&mcp_json(ws))?),
@@ -472,9 +504,11 @@ fn scaffold_workspace(repo_path: &Path, ws: &Workspace) -> Result<()> {
     Ok(())
 }
 
-/// Build the `.mcp.json` contents for a workspace: the `warren` core server plus
-/// one `warren-mcp proxy <id>` entry per registered upstream MCP server. The agent
-/// reaches every comms MCP only through warren (invariant 6).
+/// Build the initial `.mcp.json` for a freshly scaffolded workspace: just the
+/// `warren` core server (plus a proxy stub for any pre-existing server, normally
+/// none). Once servers are registered, `mcp_file` owns the file and keeps the
+/// `mcpServers` stubs in sync with `warrenServers`. The agent reaches every comms
+/// MCP only through warren (invariant 6).
 fn mcp_json(ws: &Workspace) -> serde_json::Value {
     // Portable on purpose: only ids are baked in (no machine-local paths), so the
     // file is safe to commit/sync. `warren-mcp` finds the registry via

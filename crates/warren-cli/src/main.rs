@@ -746,6 +746,7 @@ fn mcp(eng: &mut Engine, c: McpCmd) -> Result<()> {
                     args,
                     env: envs,
                     wrap: WrapPolicy::default(),
+                    cwd: None,
                 },
             )?;
             println!("registered mcp server '{id}' on '{workspace}' (.mcp.json regenerated)");

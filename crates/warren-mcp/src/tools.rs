@@ -473,6 +473,7 @@ pub fn call_global(eng: &mut Engine, name: &str, args: &Value) -> Result<String,
                     read_tools: ReadTools::Rest,
                     scope: args.get("scope").cloned().unwrap_or(Value::Null),
                 },
+                cwd: None,
             };
             let id = server.id.clone();
             eng.add_mcp_server(ws, server).map_err(map)?;

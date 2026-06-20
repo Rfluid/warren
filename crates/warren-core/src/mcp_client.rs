@@ -23,21 +23,25 @@ const PROTOCOL_VERSION: &str = "2024-11-05";
 /// or hung upstream flooding stdout).
 const MAX_LINES: usize = 10_000;
 
-/// Spawn the upstream MCP server with the registered command/args/env.
+/// Spawn the upstream MCP server with the configured command/args/env. The
+/// working directory is the workspace root (`server.cwd`, set when the server is
+/// loaded from `.mcp.json`) so repo-relative `args`/`command` resolve.
 fn spawn(server: &McpServer) -> Result<Child> {
-    Command::new(&server.command)
-        .args(&server.args)
+    let mut cmd = Command::new(&server.command);
+    cmd.args(&server.args)
         .envs(&server.env)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| {
-            Error::Invalid(format!(
-                "could not launch mcp server '{}' (`{}`): {e}",
-                server.id, server.command
-            ))
-        })
+        .stderr(Stdio::null());
+    if let Some(dir) = &server.cwd {
+        cmd.current_dir(dir);
+    }
+    cmd.spawn().map_err(|e| {
+        Error::Invalid(format!(
+            "could not launch mcp server '{}' (`{}`): {e}",
+            server.id, server.command
+        ))
+    })
 }
 
 /// A live stdio session to an upstream MCP server.
