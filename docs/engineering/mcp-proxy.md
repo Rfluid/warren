@@ -54,7 +54,8 @@ warren as source of truth instead of relying on each MCP's own fine-grained scop
 A new mode of the existing `warren-mcp` binary. It:
 
 1. **Spawns the upstream MCP** named `<server-id>` (launch config from the workspace
-   registry — see `McpServer` below) as a stdio child.
+   `.mcp.json` `warrenServers` key — see `McpServer` below) as a stdio child, with
+   the workspace root as its working directory so repo-relative paths resolve.
 2. **`tools/list`** — forwards the upstream tool list, **namespaced** to avoid
    collisions (`whatsapp__send_message`). Tools outside the configured scope are
    dropped from the list; the proxy may inject sane pagination/limit defaults so a
@@ -70,18 +71,29 @@ A new mode of the existing `warren-mcp` binary. It:
 A "sensor" is just an `McpServer` whose tools are all reads. An "actuator" is the set
 of `approval_tools` on a wrapped server. There is no separate sensor concept anymore.
 
-## Registry: `McpServer` + `WrapPolicy`
+## Source of truth: `.mcp.json` `warrenServers` (`McpServer` + `WrapPolicy`)
 
-Per-workspace, stored in the registry alongside agents (model it on
-`registry.rs` `add_agent`/`agent_command`):
+Per-workspace, stored in the **workspace `.mcp.json`** under the top-level
+`warrenServers` key — *not* the machine-local registry. Claude Code reads only
+`mcpServers` (the warren-core entry + one `warren-mcp proxy <id>` stub per
+server); the warren proxy reads `warrenServers`. `warren-core/src/mcp_file.rs`
+owns reading/writing the file (and keeps `mcpServers` stubs in sync, preserving
+unmanaged entries). The in-memory `Workspace.mcp_servers` is hydrated from this
+file on registry open and is never serialized back to `registry.json`.
+
+Values are kept **portable** (a committed `.mcp.json` is git-synced): a bare
+`command` resolves via `PATH` (e.g. `node`), `args` are relative to the
+workspace root, and `env` values may use `${VAR}`. On load they are resolved —
+`env` expanded and the working directory (`cwd`) set to the workspace root.
 
 ```rust
 struct McpServer {
-    id: String,                 // "whatsapp"
-    command: String,            // upstream MCP launch command
-    args: Vec<String>,
-    env: BTreeMap<String,String>,
+    id: String,                 // "whatsapp" (the warrenServers map key)
+    command: String,            // upstream launch command (bare = via PATH)
+    args: Vec<String>,          // relative to the workspace root
+    env: BTreeMap<String,String>, // values may contain ${VAR}
     wrap: WrapPolicy,
+    // cwd: resolved workspace root, set on load; never serialized
 }
 struct WrapPolicy {
     approval_tools: Vec<String>, // tool names that MUST pass the gate (outward/destructive)
@@ -163,8 +175,12 @@ is long dead) performs the call:
   `whatsapp__send_message` (act, returns `pending`). It cannot tell warren to approve —
   there is still **no `queue_approve`/`queue_reject`** on the MCP surface
   (`crates/warren-mcp/src/tools.rs`); that invariant is unchanged.
-- The agent cannot reach an upstream MCP that isn't proxied: a **doctor check** flags
-  any direct un-proxied comms entry in `.mcp.json` as a gate/scope bypass.
+- A warren-**wrapped** server (`warrenServers`) is always reached through the proxy:
+  a **doctor check** (`mcp.proxy-entries-match-registry`) fails if its `mcpServers`
+  stub is missing or not in `proxy` mode. Direct (non-warren) MCPs are **allowed** —
+  the human may wire an MCP the agent reaches without warren (e.g. a read-only HTTP
+  service); they bypass the gate + scope by design and doctor lists them as an
+  informational note (`mcp.direct-servers`). Wrap any that can send/edit.
 
 ## Relationship to the existing built-in actuators
 
@@ -174,12 +190,22 @@ two-class model, and `is_outward` are shared. Built-in `whatsapp.send` (git outb
 a wrapped `whatsapp__send_message` (real MCP) can coexist during migration; the outbox
 is the offline/testing path, the wrapped MCP is the live path.
 
-## `.mcp.json` generation
+## `.mcp.json` structure
 
-`registry.rs` already writes the `warren` entry (`registry.rs:340`). Extend it to emit
-one proxy entry per registered `McpServer`. The file stays **portable** (only ids +
-`WARREN_WORKSPACE` baked in; upstream launch config lives in the machine-local
-registry, never committed), so it is still safe to git-sync.
+`mcp_file.rs` owns the file. It has two cooperating sections:
+
+- **`mcpServers`** — what Claude Code reads. Warren manages the `warren` core
+  entry plus one `warren-mcp proxy <id>` stub per `warrenServers` entry; any
+  other entry (e.g. a direct HTTP MCP) is preserved untouched. The stubs bake in
+  only ids + `WARREN_WORKSPACE`.
+- **`warrenServers`** — the source of truth the proxy reads: the upstream launch
+  config + `WrapPolicy` per server. Kept **portable** (bare `command`, relative
+  `args`, `${VAR}` env), so the committed file is safe to git-sync across
+  machines. Claude Code ignores this key.
+
+Edits go through `mcp_file::{upsert_server, set_wrap, remove_server}`, which
+rewrite `warrenServers` and re-derive the managed `mcpServers` stubs while
+preserving unmanaged entries and unknown top-level keys.
 
 ## See also
 

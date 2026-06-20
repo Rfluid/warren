@@ -139,15 +139,36 @@ start — restart your MCP client after adding it.)
 > Design: [`docs/engineering/mcp-proxy.md`](../docs/engineering/mcp-proxy.md).
 
 When you register an upstream comms MCP ([`mcp-servers.md`](mcp-servers.md)), warren
-adds a proxy entry to `.mcp.json`:
+writes it to the workspace `.mcp.json`. The upstream launch config + scope/gating
+policy live under the **`warrenServers`** key (the source of truth, kept portable
+and git-syncable); warren derives a `warren-mcp proxy <id>` stub under
+`mcpServers` so Claude Code reaches it only through the proxy:
 
 ```json
-{ "mcpServers": {
+{
+  "mcpServers": {
     "warren":   { "command": "warren-mcp", "env": { "WARREN_WORKSPACE": "<id>" } },
     "whatsapp": { "command": "warren-mcp", "args": ["proxy","whatsapp"],
                   "env": { "WARREN_WORKSPACE": "<id>" } }
-}}
+  },
+  "warrenServers": {
+    "whatsapp": {
+      "command": "node",
+      "args": ["integrations/whatsapp/shim/index.js"],
+      "env": { "BRIDGE_URL": "http://localhost:8080" },
+      "wrap": {
+        "approval_tools": ["send_message"],
+        "read_tools": "rest",
+        "scope": { "chats": ["<allowed-jid>"] }
+      }
+    }
+  }
+}
 ```
+
+`command` is portable (a bare name resolves via `PATH`; `args` are relative to the
+workspace root, where the proxy sets the working directory); `env` values may use
+`${VAR}`. Edit scope/gating here (or via `warren mcp wrap`), not in the registry.
 
 `warren-mcp proxy whatsapp` spawns the upstream MCP and mediates every call:
 
@@ -159,8 +180,14 @@ adds a proxy entry to `.mcp.json`:
   approve, **warren-core re-spawns the upstream MCP** and makes the real call with your
   edited payload.
 
-So even third-party MCP tools obey the same two-class gate — the agent still cannot
-`queue_approve`/`queue_reject`, and cannot reach an upstream MCP except through warren.
+So a **wrapped** MCP obeys the same two-class gate — the agent still cannot
+`queue_approve`/`queue_reject`, and reaches a wrapped server only through warren.
+
+You can also wire a **direct** MCP (a plain `mcpServers` entry, no `warrenServers`
+def) the agent reaches without warren — handy for read-only/external services
+(e.g. an HTTP MCP). Direct servers bypass warren's gate + scope by design;
+`warren doctor` lists them as an informational note (`mcp.direct-servers`), not a
+failure. Wrap any MCP that can send or edit.
 
 ## Run it by hand (debugging)
 

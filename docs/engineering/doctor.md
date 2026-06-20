@@ -58,7 +58,8 @@ Engine API (the boundary; surfaces are thin over it):
 | id | Checks | Fix |
 |---|---|---|
 | `mcp.warren-entry` | `.mcp.json` exists and wires `warren` with the correct `WARREN_WORKSPACE`. | Deterministic (rewrite). |
-| `mcp.proxy-entries-match-registry` | every registered `McpServer` has a proxy entry; **no direct un-proxied comms MCP** (gate/scope bypass). | Deterministic (regenerate). |
+| `mcp.proxy-entries-match-registry` | every warren-wrapped `McpServer` (`warrenServers`) has a `proxy` entry under `mcpServers`. | Deterministic (regenerate). |
+| `mcp.direct-servers` | informational: lists direct (non-warren) MCP servers the agent reaches without the proxy (e.g. read-only HTTP MCPs). **Allowed** — gate/scope don't apply; never fails. | None. |
 | `mcp.no-unwrapped-outward` | no upstream outward tool is left out of `approval_tools` (security). | AgentPrompt (needs human judgment on classification). |
 | `mcp.scope.<id>` | each wrapped server restricts conversations via an **enforceable** scope (`chats`/`channels`); warns when a gated server has no scope, or declares a scope warren can't enforce (advisory only). | AgentPrompt (set an enforceable scope). |
 | `mcp.upstream-on-path` | each `McpServer.command` resolves on `PATH`. | AgentPrompt (install/fix command). |
