@@ -33,6 +33,7 @@ How Warren is built.
 | [engineering/mcp-proxy.md](engineering/mcp-proxy.md) | Sensors/actuators as upstream MCP servers fronted by a warren proxy gate; `McpServer`/`WrapPolicy`; approval-on-tool-call. |
 | [engineering/doctor.md](engineering/doctor.md) | Workspace health checks + deterministic/agent-prompt fixes across CLI/UI/MCP; the extensibility contract. |
 | [engineering/data-model.md](engineering/data-model.md) | SQLite durable + git-synced-as-text, core types, secrets handling. |
+| [engineering/ui-selectable-text.md](engineering/ui-selectable-text.md) | Read-only drag-selectable/copyable text in GPUI without a `TextInput`; the `SelectableText` element + the funnel rule (grep-enforced). |
 
 ## Planning
 
