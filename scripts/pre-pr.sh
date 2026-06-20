@@ -36,6 +36,7 @@ HINTS[test]="fix the failing tests; run: cargo test --workspace --locked"
 HINTS[cargo_audit]="upgrade the vulnerable dependency or ignore an accepted advisory explicitly"
 HINTS[gitleaks]="remove the secret from history; see: git-filter-repo or BFG"
 HINTS[build_release]="fix compilation errors above; run: cargo build --workspace --release --locked"
+HINTS[selectable_text]="render copyable read-only text via app::selectable_text (sel/sel_muted/sel_faint); see docs/engineering/ui-selectable-text.md"
 
 launch() {
     local name="$1"; shift
@@ -128,6 +129,7 @@ launch rustfmt bash -c '
 
 launch clippy cargo clippy --workspace --all-targets --locked -- -D warnings
 launch test cargo test --workspace --locked
+launch selectable_text ./scripts/check-selectable-text.sh
 
 if has_tool gitleaks; then
     launch gitleaks gitleaks detect --source . -v
@@ -135,10 +137,10 @@ else
     mark_skip gitleaks "not installed — https://github.com/gitleaks/gitleaks#installing"
 fi
 
-banner "Gate — rustfmt | clippy | test"
-wait_for rustfmt clippy test
+banner "Gate — rustfmt | clippy | test | selectable_text"
+wait_for rustfmt clippy test selectable_text
 
-if gate_ok rustfmt clippy test; then
+if gate_ok rustfmt clippy test selectable_text; then
     banner "Wave 2 — cargo_audit"
     if cargo audit --version >/dev/null 2>&1; then
         launch cargo_audit cargo audit

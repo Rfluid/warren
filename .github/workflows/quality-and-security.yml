@@ -41,6 +41,12 @@ jobs:
             - name: Run clippy
               run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+            # Enforce the read-only-selectable-text pattern (UI): copyable text
+            # funnels through app::selectable_text, never a bespoke StyledText.
+            # See docs/engineering/ui-selectable-text.md.
+            - name: Check selectable-text pattern
+              run: ./scripts/check-selectable-text.sh
+
             - name: Run tests
               run: cargo test --workspace --locked
 
