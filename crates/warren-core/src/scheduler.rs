@@ -15,6 +15,7 @@ pub fn new_schedule(
     spec: ScheduleSpec,
     command: impl Into<String>,
     args: Vec<String>,
+    wake: bool,
 ) -> Schedule {
     Schedule {
         id: new_id("sch"),
@@ -24,6 +25,7 @@ pub fn new_schedule(
         command: command.into(),
         args,
         enabled: true,
+        wake,
         last_run: None,
         created_at: now(),
     }

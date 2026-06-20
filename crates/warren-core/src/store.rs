@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS schedules (
     command     TEXT NOT NULL,
     args        TEXT NOT NULL DEFAULT '[]',
     enabled     INTEGER NOT NULL DEFAULT 1,
+    wake        INTEGER NOT NULL DEFAULT 0,
     last_run    INTEGER,
     created_at  INTEGER NOT NULL
 );
@@ -98,6 +99,11 @@ impl WorkspaceStore {
         // Migration for DBs created before schedules carried agent args.
         let _ = conn.execute(
             "ALTER TABLE schedules ADD COLUMN args TEXT NOT NULL DEFAULT '[]'",
+            [],
+        );
+        // Migration for DBs created before the RTC-wake toggle.
+        let _ = conn.execute(
+            "ALTER TABLE schedules ADD COLUMN wake INTEGER NOT NULL DEFAULT 0",
             [],
         );
         let mut store = WorkspaceStore {
@@ -293,10 +299,10 @@ impl WorkspaceStore {
 
     pub fn upsert_schedule(&self, s: &Schedule) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO schedules (id,name,spec,command,args,enabled,last_run,created_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8)
+            "INSERT INTO schedules (id,name,spec,command,args,enabled,wake,last_run,created_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
              ON CONFLICT(id) DO UPDATE SET
-               name=?2, spec=?3, command=?4, args=?5, enabled=?6, last_run=?7",
+               name=?2, spec=?3, command=?4, args=?5, enabled=?6, wake=?7, last_run=?8",
             params![
                 s.id,
                 s.name,
@@ -304,6 +310,7 @@ impl WorkspaceStore {
                 s.command,
                 serde_json::to_string(&s.args)?,
                 s.enabled as i64,
+                s.wake as i64,
                 s.last_run,
                 s.created_at,
             ],
@@ -438,14 +445,15 @@ impl WorkspaceStore {
         }
         for s in read_json::<Schedule>(&dir.join("schedules.json"))? {
             tx.execute(
-                "INSERT INTO schedules (id,name,spec,command,enabled,last_run,created_at)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7)",
+                "INSERT INTO schedules (id,name,spec,command,enabled,wake,last_run,created_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
                 params![
                     s.id,
                     s.name,
                     serde_json::to_string(&s.spec)?,
                     s.command,
                     s.enabled as i64,
+                    s.wake as i64,
                     s.last_run,
                     s.created_at
                 ],
@@ -525,6 +533,7 @@ fn row_to_schedule(r: &rusqlite::Row, ws: &WorkspaceId) -> rusqlite::Result<Sche
         args: serde_json::from_str(&r.get::<_, String>("args").unwrap_or_else(|_| "[]".into()))
             .unwrap_or_default(),
         enabled: r.get::<_, i64>("enabled")? != 0,
+        wake: r.get::<_, i64>("wake").unwrap_or(0) != 0,
         last_run: r.get("last_run")?,
         created_at: r.get("created_at")?,
     })

@@ -1582,6 +1582,7 @@ impl Warren {
             } else {
                 self.cadence_value_field("Time of day", &self.sched_daily, "24-hour clock, UTC")
             })
+            .child(self.render_wake_toggle(cx))
             .child(
                 div()
                     .flex()
@@ -1596,12 +1597,14 @@ impl Warren {
                                 let cadence = this.state.schedule_cadence;
                                 let every = this.sched_every.read(cx).content();
                                 let daily = this.sched_daily.read(cx).content();
+                                let wake = this.state.schedule_wake;
                                 this.state
-                                    .add_schedule(name, command, args, cadence, every, daily);
+                                    .add_schedule(name, command, args, cadence, every, daily, wake);
                                 if !this.state.status_is_error {
                                     this.sched_name.update(cx, |i, cx| i.clear(cx));
                                     this.sched_command.update(cx, |i, cx| i.clear(cx));
                                     this.sched_args.update(cx, |i, cx| i.clear(cx));
+                                    this.state.schedule_wake = false;
                                 }
                                 cx.notify();
                             }),
@@ -1671,6 +1674,41 @@ impl Warren {
                     ))
                     .child(seg("cad-daily", "Daily at", !every, Cadence::DailyAt, cx)),
             )
+    }
+
+    /// Wake-from-suspend toggle pill for the add-schedule form. When on, the
+    /// run gets armed by an RTC-wake system unit (`warren timer wake-sync`).
+    fn render_wake_toggle(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let on = self.state.schedule_wake;
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(faint("Wake machine from suspend"))
+            .child(
+                div()
+                    .id("sched-wake")
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .px_3()
+                    .py_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .text_sm()
+                    .bg(rgb(if on { theme::ACCENT } else { theme::PANEL }))
+                    .text_color(rgb(if on { theme::ON_ACCENT } else { theme::MUTED }))
+                    .border_1()
+                    .border_color(rgb(theme::BORDER))
+                    .when(!on, |s| s.hover(|s| s.bg(rgb(theme::PANEL_HOVER))))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.state.schedule_wake = !this.state.schedule_wake;
+                        cx.notify();
+                    }))
+                    .child(if on { "Wake: on" } else { "Wake: off" }),
+            )
+            .child(muted("Needs `warren timer wake-sync` (sudo). Wakes from suspend only."))
     }
 
     /// A labelled, width-capped value field with a trailing unit/hint.

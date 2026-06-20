@@ -314,9 +314,10 @@ impl Engine {
         spec: ScheduleSpec,
         command: &str,
         args: Vec<String>,
+        wake: bool,
     ) -> Result<Schedule> {
         let store = self.store(ws)?;
-        let s = scheduler::new_schedule(&ws.to_string(), name, spec, command, args);
+        let s = scheduler::new_schedule(&ws.to_string(), name, spec, command, args, wake);
         store.upsert_schedule(&s)?;
         Ok(s)
     }
@@ -342,6 +343,20 @@ impl Engine {
             .find(|x| x.id == id)
             .ok_or_else(|| Error::ScheduleNotFound(id.to_string()))?;
         s.enabled = enabled;
+        store.upsert_schedule(&s)?;
+        Ok(s)
+    }
+
+    /// Toggle the RTC-wake flag on a schedule. The flag is persisted here; the
+    /// actual system wake unit is (re)built by `warren timer wake-sync`.
+    pub fn set_schedule_wake(&self, ws: &str, id: &str, wake: bool) -> Result<Schedule> {
+        let store = self.store(ws)?;
+        let mut s = store
+            .list_schedules()?
+            .into_iter()
+            .find(|x| x.id == id)
+            .ok_or_else(|| Error::ScheduleNotFound(id.to_string()))?;
+        s.wake = wake;
         store.upsert_schedule(&s)?;
         Ok(s)
     }
@@ -618,6 +633,46 @@ mod tests {
         )
         .unwrap();
         assert!(mcp.pointer("/mcpServers/whatsapp").is_none());
+    }
+
+    #[test]
+    fn schedule_wake_flag_persists_and_toggles() {
+        use warren_types::ScheduleSpec;
+
+        let home = tempdir().unwrap();
+        let repo = tempdir().unwrap();
+        std::env::set_var("WARREN_HOME", home.path());
+        let mut engine = Engine::open(home.path()).unwrap();
+        engine
+            .add_workspace("work", "Work", repo.path().to_str().unwrap(), None, None)
+            .unwrap();
+
+        // Added with wake=true → persisted as true.
+        let s = engine
+            .add_schedule(
+                "work",
+                "nightly",
+                ScheduleSpec::DailyAt { hour: 3, minute: 0 },
+                "do the nightly thing",
+                vec![],
+                true,
+            )
+            .unwrap();
+        assert!(s.wake);
+        let listed = engine.list_schedules("work").unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].wake);
+
+        // Toggle off, then on again — survives a store round-trip each time.
+        let off = engine.set_schedule_wake("work", &s.id, false).unwrap();
+        assert!(!off.wake);
+        assert!(!engine.list_schedules("work").unwrap()[0].wake);
+        let on = engine.set_schedule_wake("work", &s.id, true).unwrap();
+        assert!(on.wake);
+
+        // Survives a fresh engine open (read back from SQLite, not cache).
+        let engine2 = Engine::open(home.path()).unwrap();
+        assert!(engine2.list_schedules("work").unwrap()[0].wake);
     }
 
     #[test]

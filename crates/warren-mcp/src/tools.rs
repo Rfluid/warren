@@ -90,7 +90,8 @@ pub fn list() -> Value {
                 "command": {"type": "string", "description": "Prompt handed to the agent when due."},
                 "args": {"type": "array", "items": {"type": "string"}, "description": "Extra CLI flags for the agent binary, e.g. [\"--dangerously-skip-permissions\"]."},
                 "every_minutes": {"type": "integer"},
-                "daily_at": {"type": "string", "description": "HH:MM in 24h UTC."}
+                "daily_at": {"type": "string", "description": "HH:MM in 24h UTC."},
+                "wake": {"type": "boolean", "description": "Wake the machine from suspend so the run fires on time. Needs `warren timer wake-sync` (sudo) to arm the RTC alarm. Only wakes from suspend, not full power-off."}
             },
             "required": ["name","command"]
         })),
@@ -237,7 +238,8 @@ pub fn call(eng: &Engine, ws: &str, name: &str, args: &Value) -> Result<String, 
             let command = req_str(args, "command")?;
             let spec = schedule_spec(args)?;
             let extra = str_vec(args, "args");
-            let s = eng.add_schedule(ws, name, spec, command, extra).map_err(map)?;
+            let wake = args.get("wake").and_then(Value::as_bool).unwrap_or(false);
+            let s = eng.add_schedule(ws, name, spec, command, extra, wake).map_err(map)?;
             Ok(to_text(&s))
         }
         "schedule_remove" => {

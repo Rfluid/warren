@@ -312,9 +312,21 @@ enum ScheduleCmd {
         /// (e.g. --arg --dangerously-skip-permissions).
         #[arg(long = "arg")]
         args: Vec<String>,
+        /// Wake the machine from suspend so this run fires on time. Requires
+        /// `warren timer wake-sync` (sudo) to (re)build the RTC-wake unit.
+        /// Only wakes from suspend — not a full power-off.
+        #[arg(long)]
+        wake: bool,
     },
     List {
         workspace: String,
+    },
+    /// Toggle the wake-from-suspend flag on an existing schedule.
+    Wake {
+        workspace: String,
+        id: String,
+        /// `on` or `off`.
+        state: String,
     },
     Remove {
         workspace: String,
@@ -356,11 +368,18 @@ enum TimerCmd {
         /// Tick interval in seconds (default 60).
         #[arg(long, default_value_t = 60)]
         interval: u64,
+        /// Also run `loginctl enable-linger` so ticks fire while logged out.
+        #[arg(long)]
+        linger: bool,
     },
-    /// Disable + remove the systemd user timer.
+    /// Disable + remove the systemd user timer (and any RTC-wake units).
     Uninstall,
     /// Show the timer's status + next fire time.
     Status,
+    /// (Re)build the system RTC-wake timer from all `wake`-flagged schedules so
+    /// the machine wakes from suspend in time. Needs sudo (writes a system
+    /// unit). Run after adding/removing/toggling a wake schedule.
+    WakeSync,
 }
 
 fn engine(cli: &Cli) -> Result<Engine> {
@@ -429,7 +448,7 @@ fn main() -> Result<()> {
             }
         }
         Command::Session(c) => session(&eng, c)?,
-        Command::Timer(c) => timer(cli.home.as_deref(), c)?,
+        Command::Timer(c) => timer(&eng, cli.home.as_deref(), c)?,
     }
     Ok(())
 }
@@ -461,15 +480,36 @@ fn systemctl(args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// Install / remove / inspect the systemd user timer that drives `warren tick`.
-/// A single timer ticks *every* workspace, so schedules added later are covered
-/// without re-running install. We bake the installer's `PATH`/`SHELL` (and
-/// `WARREN_HOME` when overridden) into the service so the detached `claude`/
-/// `tmux` the tick spawns resolve exactly as they do in the user's terminal.
-fn timer(home_override: Option<&str>, c: TimerCmd) -> Result<()> {
+/// The system RTC-wake unit basenames. These live in `/etc/systemd/system`
+/// (not `--user`) because `WakeSystem=true` programs the hardware RTC alarm,
+/// which only the system manager (root) can do.
+const WAKE_TIMER_UNIT: &str = "warren-wake.timer";
+const WAKE_SERVICE_UNIT: &str = "warren-wake.service";
+const SYSTEM_UNIT_DIR: &str = "/etc/systemd/system";
+
+/// One `OnCalendar=` value for a schedule. Daily times are UTC (warren stores
+/// them in UTC); every-N-minutes maps to a stepped minute spec (best-effort —
+/// waking the box every few minutes is rarely what you want).
+fn on_calendar(spec: &ScheduleSpec) -> String {
+    match *spec {
+        ScheduleSpec::DailyAt { hour, minute } => {
+            format!("*-*-* {hour:02}:{minute:02}:00 UTC")
+        }
+        ScheduleSpec::EveryMinutes { minutes } => format!("*:0/{}", minutes.max(1)),
+    }
+}
+
+/// Install / remove / inspect the systemd user timer that drives `warren tick`,
+/// plus the system RTC-wake timer that wakes the box from suspend for
+/// `wake`-flagged schedules. A single tick timer ticks *every* workspace, so
+/// schedules added later are covered without re-running install. We bake the
+/// installer's `PATH`/`SHELL` (and `WARREN_HOME` when overridden) into the
+/// service so the detached `claude`/`tmux` the tick spawns resolve exactly as
+/// they do in the user's terminal.
+fn timer(eng: &Engine, home_override: Option<&str>, c: TimerCmd) -> Result<()> {
     use std::process::Command as Proc;
     match c {
-        TimerCmd::Install { interval } => {
+        TimerCmd::Install { interval, linger } => {
             let dir = systemd_user_dir()?;
             std::fs::create_dir_all(&dir)?;
 
@@ -521,10 +561,31 @@ fn timer(home_override: Option<&str>, c: TimerCmd) -> Result<()> {
             println!("installed {TIMER_UNIT} — ticking every {interval}s");
             println!("  units:  {}", dir.display());
             println!("  status: warren timer status");
-            println!(
-                "  note:   for ticks while logged out, run `loginctl enable-linger {}`",
-                std::env::var("USER").unwrap_or_default()
-            );
+
+            let user = std::env::var("USER").unwrap_or_default();
+            if linger {
+                // Self-linger needs no root (logind polkit allows your own user).
+                let ok = Proc::new("loginctl")
+                    .args(["enable-linger", &user])
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+                if ok {
+                    println!("  linger: enabled — ticks fire while logged out");
+                } else {
+                    println!(
+                        "  linger: FAILED — run `loginctl enable-linger {user}` manually"
+                    );
+                }
+            } else {
+                println!(
+                    "  note:   for ticks while logged out, run `warren timer install --linger` \
+                     (or `loginctl enable-linger {user}`)"
+                );
+            }
+
+            // Arm the RTC-wake timer if any schedule wants the box woken.
+            wake_sync(eng)?;
             Ok(())
         }
         TimerCmd::Uninstall => {
@@ -541,6 +602,8 @@ fn timer(home_override: Option<&str>, c: TimerCmd) -> Result<()> {
             }
             systemctl(&["daemon-reload"])?;
             println!("removed {TIMER_UNIT} + {SERVICE_UNIT}");
+            // Tear down the system wake units too (best-effort, needs sudo).
+            remove_wake_units();
             Ok(())
         }
         TimerCmd::Status => {
@@ -551,9 +614,128 @@ fn timer(home_override: Option<&str>, c: TimerCmd) -> Result<()> {
             let _ = Proc::new("systemctl")
                 .args(["--user", "--no-pager", "list-timers", TIMER_UNIT])
                 .status();
+            let _ = Proc::new("systemctl")
+                .args(["--no-pager", "list-timers", WAKE_TIMER_UNIT])
+                .status();
             Ok(())
         }
+        TimerCmd::WakeSync => wake_sync(eng),
     }
+}
+
+/// (Re)build the system RTC-wake timer from every enabled `wake` schedule across
+/// all workspaces. With no wake schedules, the units are removed. Programming
+/// the RTC alarm needs root, so this shells out to `sudo`.
+fn wake_sync(eng: &Engine) -> Result<()> {
+    // Collect every enabled, wake-flagged schedule across all workspaces.
+    let mut cals: Vec<(String, String)> = Vec::new();
+    for ws in eng.list_workspaces() {
+        for s in eng.list_schedules(&ws.id).unwrap_or_default() {
+            if s.enabled && s.wake {
+                cals.push((s.name.clone(), on_calendar(&s.spec)));
+            }
+        }
+    }
+
+    if cals.is_empty() {
+        remove_wake_units();
+        println!("no wake schedules — removed {WAKE_TIMER_UNIT} (if present)");
+        return Ok(());
+    }
+
+    let exe = std::env::current_exe()?;
+    let exe = exe.to_string_lossy();
+    let on_calendar_lines: String = cals
+        .iter()
+        .map(|(name, cal)| format!("OnCalendar={cal}\n# ^ {name}\n"))
+        .collect();
+
+    // The service just holds the machine awake long enough for the user tick
+    // (<= its interval) to notice the now-due schedule and launch it. It does
+    // NOT run `warren tick` itself — that runs as the user via the user timer,
+    // with the right HOME and environment.
+    let service = format!(
+        "[Unit]\n\
+         Description=Warren RTC-wake hold ({exe})\n\
+         \n\
+         [Service]\n\
+         Type=oneshot\n\
+         ExecStart=/usr/bin/systemd-inhibit --what=sleep --why=\"warren wake hold\" /bin/sleep 150\n"
+    );
+    let timer = format!(
+        "[Unit]\n\
+         Description=Warren RTC wake for scheduled runs\n\
+         \n\
+         [Timer]\n\
+         {on_calendar_lines}\
+         WakeSystem=true\n\
+         Persistent=false\n\
+         \n\
+         [Install]\n\
+         WantedBy=timers.target\n"
+    );
+
+    // Stage the units in a temp dir, then install + enable them as root in one
+    // sudo call (so the user is prompted at most once).
+    let tmp = std::env::temp_dir().join(format!("warren-wake-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp)?;
+    let svc_tmp = tmp.join(WAKE_SERVICE_UNIT);
+    let tmr_tmp = tmp.join(WAKE_TIMER_UNIT);
+    std::fs::write(&svc_tmp, service)?;
+    std::fs::write(&tmr_tmp, timer)?;
+
+    let script = format!(
+        "install -m 0644 '{svc}' '{dir}/{svc_name}' && \
+         install -m 0644 '{tmr}' '{dir}/{tmr_name}' && \
+         systemctl daemon-reload && \
+         systemctl enable --now '{tmr_name}'",
+        svc = svc_tmp.display(),
+        tmr = tmr_tmp.display(),
+        dir = SYSTEM_UNIT_DIR,
+        svc_name = WAKE_SERVICE_UNIT,
+        tmr_name = WAKE_TIMER_UNIT,
+    );
+    let status = std::process::Command::new("sudo")
+        .args(["sh", "-c", &script])
+        .status()
+        .map_err(|e| anyhow::anyhow!("could not run sudo (needed to write {SYSTEM_UNIT_DIR}): {e}"))?;
+    let _ = std::fs::remove_dir_all(&tmp);
+    if !status.success() {
+        anyhow::bail!("failed to install {WAKE_TIMER_UNIT} (sudo step returned non-zero)");
+    }
+
+    println!("armed {WAKE_TIMER_UNIT} — {} wake schedule(s):", cals.len());
+    for (name, cal) in &cals {
+        println!("  {cal}  ({name})");
+    }
+    println!("  note: wakes from SUSPEND only — a full power-off needs BIOS RTC / Wake-on-LAN");
+    Ok(())
+}
+
+/// Disable + delete the system RTC-wake units (best-effort, needs sudo).
+/// No-op (no sudo prompt) when the units aren't installed — `/etc/systemd/system`
+/// is world-readable, so we can check without elevation.
+fn remove_wake_units() {
+    let installed = std::path::Path::new(SYSTEM_UNIT_DIR)
+        .join(WAKE_TIMER_UNIT)
+        .exists()
+        || std::path::Path::new(SYSTEM_UNIT_DIR)
+            .join(WAKE_SERVICE_UNIT)
+            .exists();
+    if !installed {
+        return;
+    }
+    let script = format!(
+        "systemctl disable --now '{tmr}' 2>/dev/null; \
+         rm -f '{dir}/{tmr}' '{dir}/{svc}'; \
+         systemctl daemon-reload",
+        tmr = WAKE_TIMER_UNIT,
+        svc = WAKE_SERVICE_UNIT,
+        dir = SYSTEM_UNIT_DIR,
+    );
+    let _ = std::process::Command::new("sudo")
+        .args(["sh", "-c", &script])
+        .status();
 }
 
 fn session(eng: &Engine, c: SessionCmd) -> Result<()> {
@@ -1006,6 +1188,7 @@ fn schedule(eng: &Engine, c: ScheduleCmd) -> Result<()> {
             every_minutes,
             daily_at,
             args,
+            wake,
         } => {
             let spec = match (every_minutes, daily_at) {
                 (Some(m), None) => ScheduleSpec::EveryMinutes { minutes: m },
@@ -1015,8 +1198,11 @@ fn schedule(eng: &Engine, c: ScheduleCmd) -> Result<()> {
                 }
                 _ => anyhow::bail!("pass exactly one of --every-minutes or --daily-at HH:MM"),
             };
-            let s = eng.add_schedule(&workspace, &name, spec, &command, args)?;
+            let s = eng.add_schedule(&workspace, &name, spec, &command, args, wake)?;
             println!("added schedule {} — {}", s.id, s.name);
+            if s.wake {
+                println!("  wake on — run `warren timer wake-sync` (sudo) to arm the RTC alarm");
+            }
         }
         ScheduleCmd::List { workspace } => {
             let list = eng.list_schedules(&workspace)?;
@@ -1025,10 +1211,24 @@ fn schedule(eng: &Engine, c: ScheduleCmd) -> Result<()> {
             }
             for s in list {
                 println!(
-                    "{:<14} {:<20} {:?} enabled={} cmd={:?} args={:?}",
-                    s.id, s.name, s.spec, s.enabled, s.command, s.args
+                    "{:<14} {:<20} {:?} enabled={} wake={} cmd={:?} args={:?}",
+                    s.id, s.name, s.spec, s.enabled, s.wake, s.command, s.args
                 );
             }
+        }
+        ScheduleCmd::Wake {
+            workspace,
+            id,
+            state,
+        } => {
+            let on = match state.as_str() {
+                "on" | "true" | "1" => true,
+                "off" | "false" | "0" => false,
+                _ => anyhow::bail!("state must be `on` or `off`"),
+            };
+            let s = eng.set_schedule_wake(&workspace, &id, on)?;
+            println!("schedule {} wake={}", s.id, s.wake);
+            println!("  run `warren timer wake-sync` (sudo) to apply the RTC alarm change");
         }
         ScheduleCmd::Remove { workspace, id } => {
             eng.remove_schedule(&workspace, &id)?;

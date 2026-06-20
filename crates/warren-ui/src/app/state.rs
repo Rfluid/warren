@@ -108,6 +108,8 @@ pub struct AppState {
     pub task_checkpoint: bool,
     pub schedule_form_open: bool,
     pub schedule_cadence: Cadence,
+    /// Wake-from-suspend toggle for the add-schedule form.
+    pub schedule_wake: bool,
     pub sensor_form_open: bool,
     pub sensor_kind: SensorKind,
     /// Whether the add-MCP-server form is open.
@@ -165,6 +167,7 @@ impl AppState {
             task_checkpoint: false,
             schedule_form_open: false,
             schedule_cadence: Cadence::EveryMinutes,
+            schedule_wake: false,
             sensor_form_open: false,
             sensor_kind: SensorKind::Discord,
             mcp_form_open: false,
@@ -423,6 +426,9 @@ impl AppState {
 
     // ---- schedules (F7) -------------------------------------------------
 
+    // Thin passthrough from the add-schedule form fields to the engine; the
+    // arg count mirrors the form, not a design smell worth bundling.
+    #[allow(clippy::too_many_arguments)]
     pub fn add_schedule(
         &mut self,
         name: String,
@@ -431,6 +437,7 @@ impl AppState {
         cadence: Cadence,
         every_minutes: String,
         daily_at: String,
+        wake: bool,
     ) {
         let ws = match self.require_ws() {
             Ok(w) => w,
@@ -452,7 +459,7 @@ impl AppState {
         let (name, command) = (name.trim().to_string(), command.trim().to_string());
         let args: Vec<String> = args.split_whitespace().map(str::to_string).collect();
         self.act(move |eng| {
-            let s = eng.add_schedule(&ws, &name, spec, &command, args)?;
+            let s = eng.add_schedule(&ws, &name, spec, &command, args, wake)?;
             Ok(format!("Added schedule {} — {}", s.id, s.name))
         });
         self.schedule_form_open = false;

@@ -545,6 +545,12 @@ pub struct Schedule {
     #[serde(default)]
     pub args: Vec<String>,
     pub enabled: bool,
+    /// Wake the machine from suspend so this run fires on time. Backed by an
+    /// RTC-wake system timer (see `warren timer wake-sync`). Only wakes from
+    /// suspend/sleep — NOT from a full power-off (that needs a BIOS RTC alarm
+    /// or Wake-on-LAN).
+    #[serde(default)]
+    pub wake: bool,
     /// Last fired (unix seconds), or None if never.
     #[serde(default)]
     pub last_run: Option<Timestamp>,
