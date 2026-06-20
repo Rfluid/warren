@@ -7,6 +7,7 @@
 //! (Approvals / Tasks / Schedules / Sensors / Sync & Health), and a status bar.
 
 mod format;
+mod selectable_text;
 mod state;
 mod text_input;
 mod theme;
@@ -20,6 +21,7 @@ use gpui::{
     Transformation, Window, WindowBounds, WindowOptions,
 };
 
+use selectable_text::sel;
 use state::{AppState, Cadence, DockerOp, Pane};
 use text_input::{register_keybindings, TextInput};
 use warren_types::{is_outward, AgentKind, ApprovalState, SensorKind, TaskState};
@@ -119,7 +121,11 @@ fn spinner(id: impl Into<ElementId>, fg: u32) -> impl IntoElement {
         .with_animation(
             id.into(),
             Animation::new(Duration::from_millis(900)).repeat(),
-            |s, delta| s.with_transformation(Transformation::rotate(radians(delta * std::f32::consts::TAU))),
+            |s, delta| {
+                s.with_transformation(Transformation::rotate(radians(
+                    delta * std::f32::consts::TAU,
+                )))
+            },
         )
 }
 
@@ -279,6 +285,20 @@ fn chip(label: impl Into<SharedString>, fg: u32) -> Div {
         .child(label.into())
 }
 
+/// A [`chip`] whose label is selectable/copyable. Use for chips that carry
+/// content worth copying (a schedule's period/spec); keep the bare [`chip`] for
+/// transient status (counts, "paused", "next …").
+fn sel_chip(id: impl Into<ElementId>, label: impl Into<SharedString>, fg: u32) -> Div {
+    div()
+        .px_2()
+        .py(px(1.))
+        .rounded_md()
+        .bg(rgb(theme::PANEL))
+        .text_xs()
+        .text_color(rgb(fg))
+        .child(sel(id, label))
+}
+
 fn section_title(label: impl Into<SharedString>) -> Div {
     div()
         .text_sm()
@@ -299,6 +319,26 @@ fn muted(label: impl Into<SharedString>) -> Div {
         .text_sm()
         .text_color(rgb(theme::MUTED))
         .child(label.into())
+}
+
+/// Selectable twins of [`muted`] / [`faint`]: identical styling, but the text
+/// can be drag-selected and copied (copy-on-release). Reach for these for
+/// agent-provided / copyable content — messages, reasons, summaries, ids,
+/// commands — and keep the bare [`muted`] / [`faint`] for static chrome labels.
+/// `id` must be unique among the parent's children (use `("kind", ix)` in
+/// lists). See `docs/engineering/ui-selectable-text.md`.
+fn sel_muted(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Div {
+    div()
+        .text_sm()
+        .text_color(rgb(theme::MUTED))
+        .child(sel(id, text))
+}
+
+fn sel_faint(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Div {
+    div()
+        .text_xs()
+        .text_color(rgb(theme::FAINT))
+        .child(sel(id, text))
 }
 
 /// A labelled form field wrapping one `TextInput` entity.
@@ -454,13 +494,16 @@ impl Warren {
                                 .child(
                                     div()
                                         .font_weight(FontWeight::MEDIUM)
-                                        .child(w.display_name.clone()),
+                                        .child(sel(("ws-name", ix), w.display_name.clone())),
                                 )
-                                .child(faint(format!(
-                                    "{} · {}",
-                                    w.id,
-                                    w.agent_ref.as_deref().unwrap_or("default")
-                                ))),
+                                .child(sel_faint(
+                                    ("ws-meta", ix),
+                                    format!(
+                                        "{} · {}",
+                                        w.id,
+                                        w.agent_ref.as_deref().unwrap_or("default")
+                                    ),
+                                )),
                         ),
                 )
                 .child(
@@ -558,11 +601,13 @@ impl Warren {
                                     theme::ACCENT,
                                 )
                                 .hover(|s| s.bg(rgb(theme::PANEL_HOVER)))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.state.workspace_form_open =
-                                        !this.state.workspace_form_open;
-                                    cx.notify();
-                                })),
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.state.workspace_form_open =
+                                            !this.state.workspace_form_open;
+                                        cx.notify();
+                                    },
+                                )),
                             ),
                     ),
             )
@@ -754,14 +799,17 @@ impl Warren {
                 .child(
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(w.display_name.clone()),
+                        .child(sel("topbar-ws-name", w.display_name.clone())),
                 )
-                .child(faint(format!(
-                    "{} · agent {} · {}",
-                    w.repo_path,
-                    w.agent_ref.as_deref().unwrap_or("default"),
-                    w.git_remote.clone().unwrap_or_else(|| "no remote".into())
-                ))),
+                .child(sel_faint(
+                    "topbar-ws-meta",
+                    format!(
+                        "{} · agent {} · {}",
+                        w.repo_path,
+                        w.agent_ref.as_deref().unwrap_or("default"),
+                        w.git_remote.clone().unwrap_or_else(|| "no remote".into())
+                    ),
+                )),
             None => div().child(muted("No workspace selected")),
         };
 
@@ -893,104 +941,95 @@ impl Warren {
     fn render_agents(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let form_open = self.state.agent_form_open;
         let editing = self.state.editing_agent_id.clone();
-        let rows: Vec<AnyElement> =
-            self.state
-                .agents
-                .iter()
-                .enumerate()
-                .map(|(ix, a)| {
-                    let is_default = a.is_default;
-                    let is_editing = editing.as_deref() == Some(a.id.as_str());
-                    let id_default = a.id.clone();
-                    let id_remove = a.id.clone();
-                    let id_edit = a.id.clone();
-                    card()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap_3()
-                                .child(agent_icon(a.kind, 22.))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .flex_row()
-                                                .items_center()
-                                                .gap_2()
-                                                .child(
-                                                    div()
-                                                        .font_weight(FontWeight::MEDIUM)
-                                                        .child(a.display_name.clone()),
-                                                )
-                                                .children(
-                                                    is_default
-                                                        .then(|| chip("default", theme::ACCENT)),
-                                                ),
-                                        )
-                                        .child(faint(format!(
-                                            "{} · {} · `{}`",
-                                            a.id,
-                                            a.kind.label(),
-                                            a.command
-                                        ))),
-                                )
-                                .child(if is_editing {
-                                    div().into_any_element()
-                                } else {
-                                    ghost(("ag-edit", ix), "Edit", theme::ACCENT)
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            let (name, command) = this
-                                                .state
-                                                .agents
-                                                .iter()
-                                                .find(|x| x.id == id_edit)
-                                                .map(|x| {
-                                                    (x.display_name.clone(), x.command.clone())
-                                                })
-                                                .unwrap_or_default();
-                                            this.state.begin_edit_agent(id_edit.clone());
-                                            this.edit_agent_name
-                                                .update(cx, |i, cx| i.set_content(name, cx));
-                                            this.edit_agent_command
-                                                .update(cx, |i, cx| i.set_content(command, cx));
-                                            let h =
-                                                this.edit_agent_name.read(cx).focus_handle(cx);
-                                            window.focus(&h);
-                                            cx.notify();
-                                        }))
-                                        .into_any_element()
-                                })
-                                .child(if is_default {
-                                    div().into_any_element()
-                                } else {
-                                    ghost(("ag-default", ix), "Make default", theme::ACCENT)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.state.set_default_agent(id_default.clone());
-                                            cx.notify();
-                                        }))
-                                        .into_any_element()
-                                })
-                                .child(ghost(("ag-rm", ix), "×", theme::DANGER).on_click(
-                                    cx.listener(move |this, _, _, cx| {
+        let rows: Vec<AnyElement> = self
+            .state
+            .agents
+            .iter()
+            .enumerate()
+            .map(|(ix, a)| {
+                let is_default = a.is_default;
+                let is_editing = editing.as_deref() == Some(a.id.as_str());
+                let id_default = a.id.clone();
+                let id_remove = a.id.clone();
+                let id_edit = a.id.clone();
+                card()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_3()
+                            .child(agent_icon(a.kind, 22.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(div().font_weight(FontWeight::MEDIUM).child(
+                                                sel(("ag-name", ix), a.display_name.clone()),
+                                            ))
+                                            .children(
+                                                is_default.then(|| chip("default", theme::ACCENT)),
+                                            ),
+                                    )
+                                    .child(sel_faint(
+                                        ("ag-meta", ix),
+                                        format!("{} · {} · `{}`", a.id, a.kind.label(), a.command),
+                                    )),
+                            )
+                            .child(if is_editing {
+                                div().into_any_element()
+                            } else {
+                                ghost(("ag-edit", ix), "Edit", theme::ACCENT)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        let (name, command) = this
+                                            .state
+                                            .agents
+                                            .iter()
+                                            .find(|x| x.id == id_edit)
+                                            .map(|x| (x.display_name.clone(), x.command.clone()))
+                                            .unwrap_or_default();
+                                        this.state.begin_edit_agent(id_edit.clone());
+                                        this.edit_agent_name
+                                            .update(cx, |i, cx| i.set_content(name, cx));
+                                        this.edit_agent_command
+                                            .update(cx, |i, cx| i.set_content(command, cx));
+                                        let h = this.edit_agent_name.read(cx).focus_handle(cx);
+                                        window.focus(&h);
+                                        cx.notify();
+                                    }))
+                                    .into_any_element()
+                            })
+                            .child(if is_default {
+                                div().into_any_element()
+                            } else {
+                                ghost(("ag-default", ix), "Make default", theme::ACCENT)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.state.set_default_agent(id_default.clone());
+                                        cx.notify();
+                                    }))
+                                    .into_any_element()
+                            })
+                            .child(
+                                ghost(("ag-rm", ix), "×", theme::DANGER).on_click(cx.listener(
+                                    move |this, _, _, cx| {
                                         this.state.remove_agent(id_remove.clone());
                                         cx.notify();
-                                    }),
+                                    },
                                 )),
-                        )
-                        .children(
-                            is_editing
-                                .then(|| self.render_agent_edit_form(a.id.clone(), ix, cx)),
-                        )
-                        .into_any_element()
-                })
-                .collect();
+                            ),
+                    )
+                    .children(is_editing.then(|| self.render_agent_edit_form(a.id.clone(), ix, cx)))
+                    .into_any_element()
+            })
+            .collect();
 
         div()
             .flex()
@@ -1128,7 +1167,7 @@ impl Warren {
             let mut head: Vec<AnyElement> = vec![
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(a.actuator.clone())
+                    .child(sel(("appr-actuator", ix), a.actuator.clone()))
                     .into_any_element(),
                 chip(format!("{:?}", a.state), approval_state_color(a.state)).into_any_element(),
             ];
@@ -1140,14 +1179,14 @@ impl Warren {
 
             let mut body: Vec<AnyElement> = Vec::new();
             if let Some(reason) = &a.reason {
-                body.push(muted(format!("why: {reason}")).into_any_element());
+                body.push(sel_muted(("appr-why", ix), format!("why: {reason}")).into_any_element());
             }
             if let Some(src) = &a.source {
-                body.push(faint(format!("from: {src}")).into_any_element());
+                body.push(sel_faint(("appr-from", ix), format!("from: {src}")).into_any_element());
             }
             let summary = format::payload_summary(a);
             if !summary.is_empty() {
-                body.push(muted(summary).into_any_element());
+                body.push(sel_muted(("appr-summary", ix), summary).into_any_element());
             }
 
             // Draft + actions.
@@ -1181,7 +1220,7 @@ impl Warren {
                                 .rounded_md()
                                 .bg(rgb(theme::BG))
                                 .text_color(rgb(theme::TEXT))
-                                .child(d.clone())
+                                .child(sel(("draft-view", ix), d.clone()))
                                 .into_any_element(),
                         );
                     }
@@ -1212,21 +1251,31 @@ impl Warren {
             if pending && !is_editing {
                 let approve_id = a.id.clone();
                 actions.push(
-                    icon_button(("approve", ix), "icons/check.svg", theme::OK, theme::ON_ACCENT)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.state.approve(approve_id.clone(), None);
-                            cx.notify();
-                        }))
-                        .into_any_element(),
+                    icon_button(
+                        ("approve", ix),
+                        "icons/check.svg",
+                        theme::OK,
+                        theme::ON_ACCENT,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.state.approve(approve_id.clone(), None);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
                 );
                 let reject_id = a.id.clone();
                 actions.push(
-                    icon_button(("reject", ix), "icons/x.svg", theme::DANGER, theme::ON_ACCENT)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.state.reject(reject_id.clone());
-                            cx.notify();
-                        }))
-                        .into_any_element(),
+                    icon_button(
+                        ("reject", ix),
+                        "icons/x.svg",
+                        theme::DANGER,
+                        theme::ON_ACCENT,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.state.reject(reject_id.clone());
+                        cx.notify();
+                    }))
+                    .into_any_element(),
                 );
             }
 
@@ -1357,10 +1406,10 @@ impl Warren {
                     chip(trust_label, trust_color).into_any_element(),
                     div()
                         .font_weight(FontWeight::MEDIUM)
-                        .child(t.title.clone())
+                        .child(sel(("task-title", ix), t.title.clone()))
                         .into_any_element(),
                     div().flex_1().into_any_element(),
-                    faint(t.id.clone()).into_any_element(),
+                    sel_faint(("task-id", ix), t.id.clone()).into_any_element(),
                 ];
                 if long {
                     let id = t.id.clone();
@@ -1388,7 +1437,7 @@ impl Warren {
                     } else {
                         t.detail.clone()
                     };
-                    muted(body)
+                    sel_muted(("task-detail", ix), body)
                 });
 
                 card()
@@ -1554,9 +1603,9 @@ impl Warren {
                  you get a full interactive session (the .agent/ contract loads from cwd).",
             ))
             .child(faint("workspace folder"))
-            .child(muted(path.clone()))
+            .child(sel_muted("ws-launch-path", path.clone()))
             .child(faint("launch command (no -p flag = interactive)"))
-            .child(muted(command.clone()))
+            .child(sel_muted("ws-launch-cmd", command.clone()))
             .child(
                 div()
                     .flex()
@@ -1615,8 +1664,16 @@ impl Warren {
                             .flex_row()
                             .items_center()
                             .gap_2()
-                            .child(div().font_weight(FontWeight::MEDIUM).child(s.name.clone()))
-                            .child(chip(format::spec_label(&s.spec), theme::ACCENT))
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(sel(("sched-name", ix), s.name.clone())),
+                            )
+                            .child(sel_chip(
+                                ("sched-period", ix),
+                                format::spec_label(&s.spec),
+                                theme::ACCENT,
+                            ))
                             .child(chip(
                                 format!("next {}", format::next_run_label(s)),
                                 theme::MUTED,
@@ -1627,15 +1684,18 @@ impl Warren {
                                 None
                             })
                             .child(div().flex_1())
-                            .child(faint(s.id.clone())),
+                            .child(sel_faint(("sched-id", ix), s.id.clone())),
                     )
-                    .child(muted(format!("$ {}", format::truncate(&s.command, 160))))
+                    .child(sel_muted(
+                        ("sched-cmd", ix),
+                        format!("$ {}", format::truncate(&s.command, 160)),
+                    ))
                     .child({
                         // Remove is two-step: the trash icon arms a confirmation
                         // (state.confirm_remove_schedule), which swaps in a
                         // check/cancel pair. Pause/resume/remove are icon-only.
-                        let armed = self.state.confirm_remove_schedule.as_deref()
-                            == Some(s.id.as_str());
+                        let armed =
+                            self.state.confirm_remove_schedule.as_deref() == Some(s.id.as_str());
                         let arm_id = s.id.clone();
                         let cancel_id = s.id.clone();
                         let mut row = div()
@@ -1643,36 +1703,46 @@ impl Warren {
                             .flex_row()
                             .items_center()
                             .gap_2()
-                            .child(
-                                ghost(("sched-run", ix), "Run now", theme::ACCENT).on_click(
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.state.run_schedule(run_id.clone());
-                                        cx.notify();
-                                    }),
-                                ),
-                            )
+                            .child(ghost(("sched-run", ix), "Run now", theme::ACCENT).on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    this.state.run_schedule(run_id.clone());
+                                    cx.notify();
+                                }),
+                            ))
                             .child(
                                 icon_ghost(
                                     ("sched-toggle", ix),
-                                    if enabled { "icons/pause.svg" } else { "icons/play.svg" },
+                                    if enabled {
+                                        "icons/pause.svg"
+                                    } else {
+                                        "icons/play.svg"
+                                    },
                                     theme::GATE,
                                 )
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.state
-                                        .set_schedule_enabled(toggle_id.clone(), !enabled);
-                                    cx.notify();
-                                })),
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.state
+                                            .set_schedule_enabled(toggle_id.clone(), !enabled);
+                                        cx.notify();
+                                    },
+                                )),
                             );
                         if armed {
                             row = row
                                 .child(faint("Remove?"))
                                 .child(
-                                    icon_ghost(("sched-rm-ok", ix), "icons/check.svg", theme::DANGER)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                    icon_ghost(
+                                        ("sched-rm-ok", ix),
+                                        "icons/check.svg",
+                                        theme::DANGER,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
                                             this.state.remove_schedule(id.clone());
                                             this.state.confirm_remove_schedule = None;
                                             cx.notify();
-                                        })),
+                                        },
+                                    )),
                                 )
                                 .child(
                                     icon_ghost(("sched-rm-no", ix), "icons/x.svg", theme::MUTED)
@@ -1689,8 +1759,7 @@ impl Warren {
                             row = row.child(
                                 icon_ghost(("sched-rm", ix), "icons/trash.svg", theme::DANGER)
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.state.confirm_remove_schedule =
-                                            Some(arm_id.clone());
+                                        this.state.confirm_remove_schedule = Some(arm_id.clone());
                                         cx.notify();
                                     })),
                             );
@@ -1828,7 +1897,11 @@ impl Warren {
                 .cursor_pointer()
                 .text_sm()
                 .bg(rgb(if active { theme::ACCENT } else { theme::PANEL }))
-                .text_color(rgb(if active { theme::ON_ACCENT } else { theme::MUTED }))
+                .text_color(rgb(if active {
+                    theme::ON_ACCENT
+                } else {
+                    theme::MUTED
+                }))
                 .when(!active, |s| s.hover(|s| s.bg(rgb(theme::PANEL_HOVER))))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.state.schedule_cadence = cadence;
@@ -1894,7 +1967,9 @@ impl Warren {
                     }))
                     .child(if on { "Wake: on" } else { "Wake: off" }),
             )
-            .child(muted("Needs `warren timer wake-sync` (sudo). Wakes from suspend only."))
+            .child(muted(
+                "Needs `warren timer wake-sync` (sudo). Wakes from suspend only.",
+            ))
     }
 
     /// A labelled, width-capped value field with a trailing unit/hint.
@@ -1940,12 +2015,17 @@ impl Warren {
                             .child(muted(format!("$ {}", s.command)))
                             .child(div().flex_1())
                             .child(
-                                ghost(SharedString::from(format!("mcp-rm-{}", s.id)), "Remove", theme::DANGER).on_click(
-                                    cx.listener(move |this, _, _, cx| {
+                                ghost(
+                                    SharedString::from(format!("mcp-rm-{}", s.id)),
+                                    "Remove",
+                                    theme::DANGER,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
                                         this.state.remove_mcp_server(id.clone());
                                         cx.notify();
-                                    }),
-                                ),
+                                    },
+                                )),
                             ),
                     )
                     .child(faint(gated))
@@ -2076,26 +2156,42 @@ impl Warren {
                     .items_center()
                     .gap_2()
                     .child(div().text_color(rgb(color)).child(mark))
-                    .child(div().font_weight(FontWeight::MEDIUM).child(c.title.clone()))
+                    .child(div().font_weight(FontWeight::MEDIUM).child(sel(
+                        SharedString::from(format!("doctor-title-{}", c.id)),
+                        c.title.clone(),
+                    )))
                     .child(div().flex_1())
-                    .child(faint(c.id.clone())),
+                    .child(sel_faint(
+                        SharedString::from(format!("doctor-id-{}", c.id)),
+                        c.id.clone(),
+                    )),
             )
-            .child(muted(c.detail.clone()));
+            .child(sel_muted(
+                SharedString::from(format!("doctor-detail-{}", c.id)),
+                c.detail.clone(),
+            ));
 
         match &c.fix {
             Fix::Deterministic => {
                 let id = c.id.clone();
                 body = body.child(
-                    button(SharedString::from(format!("doctor-fix-{}", c.id)), "Fix", theme::ACCENT, theme::ON_ACCENT)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.state.doctor_fix(id.clone());
-                            cx.notify();
-                        })),
+                    button(
+                        SharedString::from(format!("doctor-fix-{}", c.id)),
+                        "Fix",
+                        theme::ACCENT,
+                        theme::ON_ACCENT,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.state.doctor_fix(id.clone());
+                        cx.notify();
+                    })),
                 );
             }
             Fix::AgentPrompt(prompt) => {
                 body = body
-                    .child(faint("Not auto-fixable — copy this to the workspace agent:"))
+                    .child(faint(
+                        "Not auto-fixable — copy this to the workspace agent:",
+                    ))
                     .child(self.copy_block(&format!("doctor-copy-{}", c.id), prompt.clone(), cx));
             }
             Fix::None => {}
@@ -2121,17 +2217,20 @@ impl Warren {
                     .border_color(rgb(theme::BORDER))
                     .text_xs()
                     .text_color(rgb(theme::TEXT))
-                    .child(text),
+                    .child(sel(SharedString::from(format!("{id}-sel")), text)),
             )
             .child(
                 div().flex().flex_row().child(
-                    ghost(SharedString::from(format!("{id}-btn")), "Copy", theme::ACCENT).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(to_copy.clone()));
-                            this.state.note("Copied to clipboard");
-                            cx.notify();
-                        }),
-                    ),
+                    ghost(
+                        SharedString::from(format!("{id}-btn")),
+                        "Copy",
+                        theme::ACCENT,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(to_copy.clone()));
+                        this.state.note("Copied to clipboard");
+                        cx.notify();
+                    })),
                 ),
             )
     }
@@ -2293,11 +2392,14 @@ impl Warren {
                             .bg(rgb(theme::BG))
                             .text_xs()
                             .text_color(rgb(theme::MUTED))
-                            .child(if status.trim().is_empty() {
-                                "clean".to_string()
-                            } else {
-                                status
-                            }),
+                            .child(sel(
+                                "git-status",
+                                if status.trim().is_empty() {
+                                    "clean".to_string()
+                                } else {
+                                    status
+                                },
+                            )),
                     ),
             )
             .child(section_title("Docker sidecar (e.g. WhatsApp bridge)"))
@@ -2370,6 +2472,6 @@ impl Warren {
             .border_color(rgb(theme::BORDER))
             .text_xs()
             .text_color(rgb(color))
-            .child(format::truncate(&self.state.status, 200))
+            .child(sel("status-bar", format::truncate(&self.state.status, 200)))
     }
 }
