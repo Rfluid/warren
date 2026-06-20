@@ -11,11 +11,13 @@ mod state;
 mod text_input;
 mod theme;
 
+use std::time::Duration;
+
 use gpui::{
-    actions, div, prelude::*, px, rgb, size, svg, AnyElement, App, Application, Bounds,
-    ClipboardItem, Context, CursorStyle, Div, ElementId, Entity, Focusable, FontWeight,
-    KeyBinding, MouseButton, MouseMoveEvent, SharedString, Stateful, Svg, Window, WindowBounds,
-    WindowOptions,
+    actions, div, prelude::*, px, radians, rgb, size, svg, Animation, AnimationExt, AnyElement,
+    App, Application, Bounds, ClipboardItem, Context, CursorStyle, Div, ElementId, Entity,
+    Focusable, FontWeight, KeyBinding, MouseButton, MouseMoveEvent, SharedString, Stateful, Svg,
+    Transformation, Window, WindowBounds, WindowOptions,
 };
 
 use state::{AppState, Cadence, DockerOp, Pane};
@@ -27,10 +29,26 @@ struct Assets;
 
 impl gpui::AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        macro_rules! icon {
+            ($p:literal) => {
+                Ok(Some(std::borrow::Cow::Borrowed(
+                    &include_bytes!(concat!("../assets/", $p))[..],
+                )))
+            };
+        }
         match path {
-            "icons/claude.svg" => Ok(Some(std::borrow::Cow::Borrowed(
-                &include_bytes!("../assets/icons/claude.svg")[..],
-            ))),
+            "icons/claude.svg" => icon!("icons/claude.svg"),
+            "icons/pause.svg" => icon!("icons/pause.svg"),
+            "icons/play.svg" => icon!("icons/play.svg"),
+            "icons/trash.svg" => icon!("icons/trash.svg"),
+            "icons/check.svg" => icon!("icons/check.svg"),
+            "icons/x.svg" => icon!("icons/x.svg"),
+            "icons/pencil.svg" => icon!("icons/pencil.svg"),
+            "icons/chevron-down.svg" => icon!("icons/chevron-down.svg"),
+            "icons/chevron-up.svg" => icon!("icons/chevron-up.svg"),
+            "icons/spinner.svg" => icon!("icons/spinner.svg"),
+            "icons/refresh.svg" => icon!("icons/refresh.svg"),
+            "icons/plus.svg" => icon!("icons/plus.svg"),
             _ => Ok(None),
         }
     }
@@ -47,6 +65,62 @@ fn agent_icon(kind: AgentKind, sz: f32) -> Svg {
         .size(px(sz))
         .text_color(rgb(theme::CLAUDE))
         .flex_shrink_0()
+}
+
+/// A square SVG glyph inside a clickable box of side `box_px`. Shared core of
+/// [`icon_ghost`] (outlined) and [`icon_button`] (filled).
+fn icon_box(id: impl Into<ElementId>, icon: &'static str, fg: u32, box_px: f32) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(box_px))
+        .rounded_md()
+        .cursor_pointer()
+        .child(
+            svg()
+                .path(icon)
+                .size(px(15.))
+                .text_color(rgb(fg))
+                .flex_shrink_0(),
+        )
+}
+
+/// A square *outlined* icon button (e.g. pause/resume/remove on schedules).
+/// Same border + hover affordance as [`ghost`].
+fn icon_ghost(id: impl Into<ElementId>, icon: &'static str, fg: u32) -> Stateful<Div> {
+    icon_box(id, icon, fg, 28.)
+        .border_1()
+        .border_color(rgb(theme::BORDER))
+        .hover(|s| s.bg(rgb(theme::PANEL_HOVER)))
+}
+
+/// A square *filled* icon button (e.g. approve/reject on approvals). The glyph
+/// is tinted `fg`, the box `fill` — same emphasis as [`button`].
+fn icon_button(id: impl Into<ElementId>, icon: &'static str, fill: u32, fg: u32) -> Stateful<Div> {
+    icon_box(id, icon, fg, 28.).bg(rgb(fill))
+}
+
+/// A borderless icon button — just the glyph, with a subtle hover tint. Used
+/// for the task expand/collapse chevron beside the id.
+fn icon_plain(id: impl Into<ElementId>, icon: &'static str, fg: u32) -> Stateful<Div> {
+    icon_box(id, icon, fg, 20.).hover(|s| s.text_color(rgb(theme::TEXT)))
+}
+
+/// A continuously-spinning loading glyph, sized to match an inline label. Used
+/// as the refresh buttons' content while a reload is in flight.
+fn spinner(id: impl Into<ElementId>, fg: u32) -> impl IntoElement {
+    svg()
+        .path("icons/spinner.svg")
+        .size(px(14.))
+        .text_color(rgb(fg))
+        .flex_shrink_0()
+        .with_animation(
+            id.into(),
+            Animation::new(Duration::from_millis(900)).repeat(),
+            |s, delta| s.with_transformation(Transformation::rotate(radians(delta * std::f32::consts::TAU))),
+        )
 }
 
 actions!(warren, [Quit]);
@@ -298,6 +372,29 @@ impl Render for Warren {
 }
 
 impl Warren {
+    /// Kick off a manual refresh with visible feedback: flip `refreshing` so the
+    /// button shows a spinner this frame, then run the (synchronous) reload from
+    /// a spawned task with a small floor so the spinner is actually perceptible.
+    fn start_refresh(&mut self, cx: &mut Context<Self>) {
+        if self.state.refreshing {
+            return;
+        }
+        self.state.refreshing = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(400))
+                .await;
+            this.update(cx, |this, cx| {
+                this.state.refresh();
+                this.state.refreshing = false;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         // Collapsed: a thin strip with just an expand button.
         if self.state.sidebar_collapsed {
@@ -429,23 +526,38 @@ impl Warren {
                             .items_center()
                             .gap_1()
                             .child(
-                                ghost("ws-refresh", "↻", theme::MUTED).on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.state.refresh();
-                                        cx.notify();
-                                    },
-                                )),
+                                div()
+                                    .id("ws-refresh")
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .size(px(20.))
+                                    .rounded_md()
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(rgb(theme::PANEL_HOVER)))
+                                    .child(if self.state.refreshing {
+                                        spinner("ws-refresh-spin", theme::MUTED).into_any_element()
+                                    } else {
+                                        svg()
+                                            .path("icons/refresh.svg")
+                                            .size(px(15.))
+                                            .text_color(rgb(theme::MUTED))
+                                            .flex_shrink_0()
+                                            .into_any_element()
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| this.start_refresh(cx))),
                             )
                             .child(
-                                ghost(
+                                icon_plain(
                                     "ws-add-toggle",
                                     if self.state.workspace_form_open {
-                                        "−"
+                                        "icons/x.svg"
                                     } else {
-                                        "+"
+                                        "icons/plus.svg"
                                     },
                                     theme::ACCENT,
                                 )
+                                .hover(|s| s.bg(rgb(theme::PANEL_HOVER)))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.state.workspace_form_open =
                                         !this.state.workspace_form_open;
@@ -705,12 +817,19 @@ impl Warren {
                     .gap_2()
                     .child(div().flex_1().min_w_0().child(header))
                     .child(
-                        ghost("ws-data-refresh", "↻ Refresh", theme::MUTED)
+                        ghost("ws-data-refresh", "", theme::MUTED)
                             .flex_shrink_0()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.state.refresh();
-                                cx.notify();
-                            })),
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
+                            .child(if self.state.refreshing {
+                                spinner("ws-data-refresh-spin", theme::MUTED).into_any_element()
+                            } else {
+                                div().child("↻").into_any_element()
+                            })
+                            .child("Refresh")
+                            .on_click(cx.listener(|this, _, _, cx| this.start_refresh(cx))),
                     ),
             )
             .child(div().flex().flex_row().gap_2().children(tabs))
@@ -1047,7 +1166,7 @@ impl Warren {
                             .into_any_element(),
                     );
                     actions.push(
-                        ghost(("cancel-edit", ix), "Cancel", theme::MUTED)
+                        icon_ghost(("cancel-edit", ix), "icons/x.svg", theme::MUTED)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.state.cancel_edit_draft();
                                 cx.notify();
@@ -1069,7 +1188,7 @@ impl Warren {
                     if pending {
                         let edit_id = a.id.clone();
                         actions.push(
-                            ghost(("edit", ix), "Edit", theme::ACCENT)
+                            icon_ghost(("edit", ix), "icons/pencil.svg", theme::ACCENT)
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     let draft = this
                                         .state
@@ -1093,7 +1212,7 @@ impl Warren {
             if pending && !is_editing {
                 let approve_id = a.id.clone();
                 actions.push(
-                    button(("approve", ix), "Approve", theme::OK, theme::ON_ACCENT)
+                    icon_button(("approve", ix), "icons/check.svg", theme::OK, theme::ON_ACCENT)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.state.approve(approve_id.clone(), None);
                             cx.notify();
@@ -1102,7 +1221,7 @@ impl Warren {
                 );
                 let reject_id = a.id.clone();
                 actions.push(
-                    button(("reject", ix), "Reject", theme::DANGER, theme::ON_ACCENT)
+                    icon_button(("reject", ix), "icons/x.svg", theme::DANGER, theme::ON_ACCENT)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.state.reject(reject_id.clone());
                             cx.notify();
@@ -1225,6 +1344,13 @@ impl Warren {
                         .into_any_element(),
                 );
 
+                // Detail truncates by default; a borderless chevron beside the
+                // id toggles full text (task id in `expanded_tasks`). Short
+                // details show whole, no chevron.
+                const DETAIL_LIMIT: usize = 180;
+                let long = t.detail.chars().count() > DETAIL_LIMIT;
+                let expanded = self.state.expanded_tasks.contains(&t.id);
+
                 let mut head: Vec<AnyElement> = vec![
                     chip(format!("{:?}", t.state), theme::task_state_color(t.state))
                         .into_any_element(),
@@ -1236,7 +1362,34 @@ impl Warren {
                     div().flex_1().into_any_element(),
                     faint(t.id.clone()).into_any_element(),
                 ];
-                let detail = (!t.detail.is_empty()).then(|| muted(t.detail.clone()));
+                if long {
+                    let id = t.id.clone();
+                    head.push(
+                        icon_plain(
+                            ("task-expand", ix),
+                            if expanded {
+                                "icons/chevron-up.svg"
+                            } else {
+                                "icons/chevron-down.svg"
+                            },
+                            theme::MUTED,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.state.toggle_task_expanded(id.clone());
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                    );
+                }
+
+                let detail = (!t.detail.is_empty()).then(|| {
+                    let body = if long && !expanded {
+                        format::truncate(&t.detail, DETAIL_LIMIT)
+                    } else {
+                        t.detail.clone()
+                    };
+                    muted(body)
+                });
 
                 card()
                     .child(
@@ -1477,10 +1630,18 @@ impl Warren {
                             .child(faint(s.id.clone())),
                     )
                     .child(muted(format!("$ {}", format::truncate(&s.command, 160))))
-                    .child(
-                        div()
+                    .child({
+                        // Remove is two-step: the trash icon arms a confirmation
+                        // (state.confirm_remove_schedule), which swaps in a
+                        // check/cancel pair. Pause/resume/remove are icon-only.
+                        let armed = self.state.confirm_remove_schedule.as_deref()
+                            == Some(s.id.as_str());
+                        let arm_id = s.id.clone();
+                        let cancel_id = s.id.clone();
+                        let mut row = div()
                             .flex()
                             .flex_row()
+                            .items_center()
                             .gap_2()
                             .child(
                                 ghost(("sched-run", ix), "Run now", theme::ACCENT).on_click(
@@ -1491,9 +1652,9 @@ impl Warren {
                                 ),
                             )
                             .child(
-                                ghost(
+                                icon_ghost(
                                     ("sched-toggle", ix),
-                                    if enabled { "Pause" } else { "Resume" },
+                                    if enabled { "icons/pause.svg" } else { "icons/play.svg" },
                                     theme::GATE,
                                 )
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -1501,16 +1662,41 @@ impl Warren {
                                         .set_schedule_enabled(toggle_id.clone(), !enabled);
                                     cx.notify();
                                 })),
-                            )
-                            .child(
-                                ghost(("sched-rm", ix), "Remove", theme::DANGER).on_click(
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.state.remove_schedule(id.clone());
+                            );
+                        if armed {
+                            row = row
+                                .child(faint("Remove?"))
+                                .child(
+                                    icon_ghost(("sched-rm-ok", ix), "icons/check.svg", theme::DANGER)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.state.remove_schedule(id.clone());
+                                            this.state.confirm_remove_schedule = None;
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    icon_ghost(("sched-rm-no", ix), "icons/x.svg", theme::MUTED)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if this.state.confirm_remove_schedule.as_deref()
+                                                == Some(cancel_id.as_str())
+                                            {
+                                                this.state.confirm_remove_schedule = None;
+                                            }
+                                            cx.notify();
+                                        })),
+                                );
+                        } else {
+                            row = row.child(
+                                icon_ghost(("sched-rm", ix), "icons/trash.svg", theme::DANGER)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.state.confirm_remove_schedule =
+                                            Some(arm_id.clone());
                                         cx.notify();
-                                    }),
-                                ),
-                            ),
-                    )
+                                    })),
+                            );
+                        }
+                        row
+                    })
             })
             .collect::<Vec<_>>();
 

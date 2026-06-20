@@ -11,7 +11,7 @@
 //! one-line outcome in [`AppState::status`] for the status bar, then reload the
 //! selected workspace so the next render reflects reality.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use warren_core::Engine;
 use warren_types::{
@@ -95,6 +95,9 @@ pub struct AppState {
     pub approvals: Vec<ApprovalRequest>,
     pub show_all_approvals: bool,
     pub tasks: Vec<Task>,
+    /// Task ids whose detail is shown in full (default: truncated with a
+    /// "…more" toggle). Keyed by id so the choice survives reloads.
+    pub expanded_tasks: HashSet<String>,
     pub schedules: Vec<Schedule>,
     pub sensors: Vec<SensorBinding>,
     /// Wrapped upstream MCP servers (the proxy gate) for the selected workspace.
@@ -107,6 +110,9 @@ pub struct AppState {
     pub task_form_open: bool,
     pub task_checkpoint: bool,
     pub schedule_form_open: bool,
+    /// Schedule id awaiting a remove confirmation (the trash button was clicked
+    /// once; the row shows confirm/cancel until acted on). None = nothing armed.
+    pub confirm_remove_schedule: Option<String>,
     pub schedule_cadence: Cadence,
     /// Wake-from-suspend toggle for the add-schedule form.
     pub schedule_wake: bool,
@@ -120,6 +126,10 @@ pub struct AppState {
     pub editing_draft_id: Option<String>,
     /// Agent currently being edited inline, if any.
     pub editing_agent_id: Option<String>,
+
+    /// True while a manual refresh is in flight — drives the spinner on the
+    /// refresh buttons. Set by the view before the async reload, cleared after.
+    pub refreshing: bool,
 
     /// Last action outcome, shown in the status bar.
     pub status: String,
@@ -158,6 +168,7 @@ impl AppState {
             approvals: Vec::new(),
             show_all_approvals: false,
             tasks: Vec::new(),
+            expanded_tasks: HashSet::new(),
             schedules: Vec::new(),
             sensors: Vec::new(),
             mcp_servers: Vec::new(),
@@ -166,6 +177,7 @@ impl AppState {
             task_form_open: false,
             task_checkpoint: false,
             schedule_form_open: false,
+            confirm_remove_schedule: None,
             schedule_cadence: Cadence::EveryMinutes,
             schedule_wake: false,
             sensor_form_open: false,
@@ -174,6 +186,7 @@ impl AppState {
             agent_box_open: false,
             editing_draft_id: None,
             editing_agent_id: None,
+            refreshing: false,
             status: "Ready.".into(),
             status_is_error: false,
             sidebar_collapsed: false,
@@ -385,6 +398,14 @@ impl AppState {
         });
         self.task_form_open = false;
         self.task_checkpoint = false;
+    }
+
+    /// Flip a task's detail between truncated and full text. Pure view state —
+    /// no engine call.
+    pub fn toggle_task_expanded(&mut self, id: String) {
+        if !self.expanded_tasks.remove(&id) {
+            self.expanded_tasks.insert(id);
+        }
     }
 
     pub fn set_task_state(&mut self, id: String, state: TaskState) {
