@@ -2,8 +2,8 @@
 title: "CLI: warren schedule"
 status: current
 version: 0.1.0
-last_updated: 2026-06-17
-last_verified: 2026-06-17
+last_updated: 2026-06-20
+last_verified: 2026-06-20
 source_refs:
   - path: crates/warren-cli/src/main.rs
   - path: crates/warren-core/src/scheduler.rs
@@ -31,6 +31,8 @@ warren schedule add work triage "triage new issues" --every-minutes 30
 |---|---|
 | `--every-minutes <N>` | Fire every N minutes. |
 | `--daily-at <HH:MM>` | Fire once a day at HH:MM (**UTC**). |
+| `--arg <FLAG>` | Extra CLI flag for the agent binary; repeatable. |
+| `--wake` | Wake the machine from **suspend** for this run. Needs `warren timer wake-sync` (sudo) to arm the RTC alarm. See [scheduling.md](../guides/scheduling.md#keep-the-machine-on). |
 
 `<command>` is the prompt the agent receives when the schedule is due.
 
@@ -38,10 +40,19 @@ warren schedule add work triage "triage new issues" --every-minutes 30
 
 ```bash
 warren schedule list work
-# sch_01HX…     nightly-deps   DailyAt { hour: 3, minute: 0 } enabled=true cmd="run the dependency update"
+# sch_01HX…  nightly-deps  DailyAt { hour: 3, minute: 0 } enabled=true wake=true cmd="run the dependency update" args=[]
 ```
 
-Columns: id, name, spec, enabled, command.
+Columns: id, name, spec, enabled, wake, command, args.
+
+## `schedule wake <workspace> <id> <on|off>`
+
+Toggle the wake-from-suspend flag on an existing schedule, then re-run
+`warren timer wake-sync` (sudo) to apply it.
+
+```bash
+warren schedule wake work sch_01HX… on
+```
 
 ## `schedule remove <workspace> <id>`
 
