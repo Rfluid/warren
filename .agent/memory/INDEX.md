@@ -23,6 +23,7 @@ tags: [memory, index]
 - [`ui-hands-off-to-user-terminal`](patterns/ui-hands-off-to-user-terminal.md) — F6 "Talk to warren" reveals folder + copies launch command; user runs the interactive session. Headless `-p` stays in CLI/scheduler. No portable terminal launcher on Linux.
 - [`destructive-op-mcp-parity`](patterns/destructive-op-mcp-parity.md) — internal destructive ops (task_delete, schedule_remove, doctor_fix) DO go on MCP; only outward acts / gate-bypass are barred from the agent (invariant 2).
 - [`gpui-multiline-textinput`](patterns/gpui-multiline-textinput.md) — mimic Zed's AutoHeight soft-wrap prompt editor on the custom gpui `TextInput` (`multiline` mode); the `editor` crate isn't portable, but `shape_text` + `WrappedLineLayout` + `with_content_mask` are enough.
+- [`gpui-selectable-readonly-text`](patterns/gpui-selectable-readonly-text.md) — read-only selectable/copyable text without an input: wrap `StyledText` (dodges the request_layout height problem) + selection in `with_element_state`; `sel`/`sel_muted`/`sel_faint`, funnel grep-enforced.
 
 ## Lessons
 - [`sqlite-sys-pin-stable-rust`](lessons/sqlite-sys-pin-stable-rust.md) — pin `libsqlite3-sys =0.35` / `rusqlite 0.37`; newer sys uses unstable `cfg_select!` and won't build on stable rustc.
