@@ -28,14 +28,21 @@ pub struct Registry {
 
 impl Registry {
     /// Resolve the warren home dir: `$WARREN_HOME`, else `~/.warren`.
+    ///
+    /// The home must be an absolute, stable location. We resolve `~` via
+    /// [`dirs::home_dir`] (which reads `$HOME`, falling back to the passwd entry)
+    /// rather than a cwd-relative `./.warren` — otherwise a process launched
+    /// without `$HOME` (e.g. an agent-spawned `warren-mcp`) would silently create
+    /// and read a *phantom* registry in whatever directory it happened to run in,
+    /// shadowing the real one. If even that fails we use an unwritable absolute
+    /// path so `open()` errors loudly instead of corrupting state.
     pub fn default_home() -> PathBuf {
-        if let Ok(h) = std::env::var("WARREN_HOME") {
+        if let Some(h) = std::env::var_os("WARREN_HOME").filter(|h| !h.is_empty()) {
             return PathBuf::from(h);
         }
-        let base = std::env::var("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from("."));
-        base.join(".warren")
+        dirs::home_dir()
+            .unwrap_or_else(|| PathBuf::from("/nonexistent"))
+            .join(".warren")
     }
 
     /// Load the registry from `home` (creating an empty one if absent).
@@ -469,6 +476,9 @@ fn scaffold_workspace(repo_path: &Path, ws: &Workspace) -> Result<()> {
 /// one `warren-mcp proxy <id>` entry per registered upstream MCP server. The agent
 /// reaches every comms MCP only through warren (invariant 6).
 fn mcp_json(ws: &Workspace) -> serde_json::Value {
+    // Portable on purpose: only ids are baked in (no machine-local paths), so the
+    // file is safe to commit/sync. `warren-mcp` finds the registry via
+    // `Registry::default_home()`, which resolves the real home even without $HOME.
     let mut servers = serde_json::Map::new();
     servers.insert(
         "warren".to_string(),
