@@ -97,7 +97,9 @@ pub fn execute(
             // into the tool args (best-effort) before the call.
             let rest = &name[4..];
             let (server_id, tool) = rest.split_once('.').ok_or_else(|| {
-                Error::Invalid(format!("bad mcp actuator '{name}' (want mcp:<server>.<tool>)"))
+                Error::Invalid(format!(
+                    "bad mcp actuator '{name}' (want mcp:<server>.<tool>)"
+                ))
             })?;
             let server = servers
                 .iter()

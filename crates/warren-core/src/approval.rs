@@ -182,11 +182,7 @@ pub fn approve(
 
 /// Human rejects a pending request → state becomes `Rejected` (kept as a record).
 /// `feedback` (optional) is surfaced back to the agent so it can revise (F11).
-pub fn reject(
-    store: &WorkspaceStore,
-    id: &str,
-    feedback: Option<String>,
-) -> Result<()> {
+pub fn reject(store: &WorkspaceStore, id: &str, feedback: Option<String>) -> Result<()> {
     let mut req = store
         .get_approval(id)?
         .ok_or_else(|| Error::ApprovalNotFound(id.to_string()))?;

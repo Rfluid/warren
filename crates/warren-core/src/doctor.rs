@@ -161,14 +161,15 @@ fn check_state_dir(repo: &Path) -> DoctorCheck {
 /// creates the index db just to check it.
 fn check_recall_index(repo: &Path) -> DoctorCheck {
     use crate::memory::MemoryIndex;
-    let disk = crate::memory::disk_stats(repo).unwrap_or(crate::memory::IndexStats {
-        docs: 0,
-        chars: 0,
-    });
+    let disk =
+        crate::memory::disk_stats(repo).unwrap_or(crate::memory::IndexStats { docs: 0, chars: 0 });
     let db_present = MemoryIndex::db_path(repo).exists();
     let (ok, detail) = if !db_present {
         if disk.docs == 0 {
-            (true, "no memory yet; index will build on first write".into())
+            (
+                true,
+                "no memory yet; index will build on first write".into(),
+            )
         } else {
             (
                 false,
@@ -272,8 +273,7 @@ fn check_direct_servers(mcp: &Option<Value>) -> Option<DoctorCheck> {
     let mut direct: Vec<&str> = map
         .iter()
         .filter(|(k, v)| {
-            k.as_str() != "warren"
-                && v.pointer("/args/0").and_then(Value::as_str) != Some("proxy")
+            k.as_str() != "warren" && v.pointer("/args/0").and_then(Value::as_str) != Some("proxy")
         })
         .map(|(k, _)| k.as_str())
         .collect();

@@ -121,7 +121,13 @@ fn handle(eng: &Engine, ws: &str, server: &McpServer, line: &str) -> Option<Resp
         "tools/call" => {
             let name = match req.params.get("name").and_then(Value::as_str) {
                 Some(n) => n.to_string(),
-                None => return Some(Response::err(id, INVALID_PARAMS, "tools/call missing 'name'")),
+                None => {
+                    return Some(Response::err(
+                        id,
+                        INVALID_PARAMS,
+                        "tools/call missing 'name'",
+                    ))
+                }
             };
             let empty = json!({});
             let args = req.params.get("arguments").unwrap_or(&empty).clone();
@@ -137,7 +143,13 @@ fn handle(eng: &Engine, ws: &str, server: &McpServer, line: &str) -> Option<Resp
 
 /// Mediate one tool call: scope-check first, then gated → approval; read →
 /// forward; otherwise deny.
-fn call_tool(eng: &Engine, ws: &str, server: &McpServer, tool: &str, args: Value) -> (String, bool) {
+fn call_tool(
+    eng: &Engine,
+    ws: &str,
+    server: &McpServer,
+    tool: &str,
+    args: Value,
+) -> (String, bool) {
     let gated = server.is_gated(tool);
     let read = !gated && server.is_read(tool);
     // Enforce the wrap scope before touching the upstream or the gate. Warren —

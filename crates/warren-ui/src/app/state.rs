@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, HashSet};
 use warren_core::Engine;
 use warren_types::{
     Agent, AgentKind, ApprovalRequest, DoctorReport, McpServer, Schedule, ScheduleSpec,
-    SensorBinding, SensorKind, Task, TaskState, WrapPolicy, Workspace,
+    SensorBinding, SensorKind, Task, TaskState, Workspace, WrapPolicy,
 };
 
 /// Which main pane is showing.
@@ -826,7 +826,9 @@ impl AppState {
                     cwd: None,
                 },
             )?;
-            Ok(format!("Registered MCP server '{id}' (.mcp.json regenerated)"))
+            Ok(format!(
+                "Registered MCP server '{id}' (.mcp.json regenerated)"
+            ))
         });
         if !self.status_is_error {
             self.mcp_form_open = false;
@@ -854,9 +856,11 @@ impl AppState {
         };
         match self.engine.doctor(&ws) {
             Ok(report) => {
-                let fails = report.checks.iter().filter(|c| {
-                    matches!(c.status, warren_types::CheckStatus::Fail)
-                }).count();
+                let fails = report
+                    .checks
+                    .iter()
+                    .filter(|c| matches!(c.status, warren_types::CheckStatus::Fail))
+                    .count();
                 self.doctor_report = Some(report);
                 self.note(format!("Doctor: {fails} failing check(s)"));
             }

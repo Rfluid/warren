@@ -420,7 +420,11 @@ fn main() -> Result<()> {
                     println!("no schedules due");
                 }
                 for (s, r) in fired {
-                    let status = if r.success { "launched" } else { "FAILED to launch" };
+                    let status = if r.success {
+                        "launched"
+                    } else {
+                        "FAILED to launch"
+                    };
                     println!("{status} {} ({})", s.name, s.id);
                     if let Some(sid) = &r.session_id {
                         println!("  resume: claude -r {sid} (in the workspace folder)");
@@ -459,9 +463,9 @@ const SERVICE_UNIT: &str = "warren-tick.service";
 
 /// `~/.config/systemd/user` — where user units live (honors `$XDG_CONFIG_HOME`).
 fn systemd_user_dir() -> Result<std::path::PathBuf> {
-    let base = std::env::var("XDG_CONFIG_HOME").map(std::path::PathBuf::from).or_else(|_| {
-        std::env::var("HOME").map(|h| std::path::Path::new(&h).join(".config"))
-    })?;
+    let base = std::env::var("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|_| std::env::var("HOME").map(|h| std::path::Path::new(&h).join(".config")))?;
     Ok(base.join("systemd").join("user"))
 }
 
@@ -573,9 +577,7 @@ fn timer(eng: &Engine, home_override: Option<&str>, c: TimerCmd) -> Result<()> {
                 if ok {
                     println!("  linger: enabled — ticks fire while logged out");
                 } else {
-                    println!(
-                        "  linger: FAILED — run `loginctl enable-linger {user}` manually"
-                    );
+                    println!("  linger: FAILED — run `loginctl enable-linger {user}` manually");
                 }
             } else {
                 println!(
@@ -698,7 +700,9 @@ fn wake_sync(eng: &Engine) -> Result<()> {
     let status = std::process::Command::new("sudo")
         .args(["sh", "-c", &script])
         .status()
-        .map_err(|e| anyhow::anyhow!("could not run sudo (needed to write {SYSTEM_UNIT_DIR}): {e}"))?;
+        .map_err(|e| {
+            anyhow::anyhow!("could not run sudo (needed to write {SYSTEM_UNIT_DIR}): {e}")
+        })?;
     let _ = std::fs::remove_dir_all(&tmp);
     if !status.success() {
         anyhow::bail!("failed to install {WAKE_TIMER_UNIT} (sudo step returned non-zero)");
@@ -967,7 +971,11 @@ fn mcp(eng: &mut Engine, c: McpCmd) -> Result<()> {
                     s.id,
                     s.command,
                     s.wrap.approval_tools.join(","),
-                    if s.wrap.scope.is_null() { "none" } else { "set" }
+                    if s.wrap.scope.is_null() {
+                        "none"
+                    } else {
+                        "set"
+                    }
                 );
             }
         }

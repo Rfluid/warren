@@ -109,7 +109,9 @@ impl Session {
             }
             return Ok(msg.get("result").cloned().unwrap_or(Value::Null));
         }
-        Err(Error::Invalid("mcp server exceeded response line budget".into()))
+        Err(Error::Invalid(
+            "mcp server exceeded response line budget".into(),
+        ))
     }
 
     fn initialize(&mut self) -> Result<()> {
@@ -156,11 +158,7 @@ pub fn list_tools(server: &McpServer) -> Result<Vec<Value>> {
 /// Call one tool on an upstream server and return its text content.
 pub fn call_tool(server: &McpServer, tool: &str, args: &Value) -> Result<String> {
     let mut s = Session::open(server)?;
-    let result = s.request(
-        2,
-        "tools/call",
-        json!({"name": tool, "arguments": args}),
-    )?;
+    let result = s.request(2, "tools/call", json!({"name": tool, "arguments": args}))?;
     if result
         .get("isError")
         .and_then(Value::as_bool)

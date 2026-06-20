@@ -239,7 +239,9 @@ pub fn call(eng: &Engine, ws: &str, name: &str, args: &Value) -> Result<String, 
             let spec = schedule_spec(args)?;
             let extra = str_vec(args, "args");
             let wake = args.get("wake").and_then(Value::as_bool).unwrap_or(false);
-            let s = eng.add_schedule(ws, name, spec, command, extra, wake).map_err(map)?;
+            let s = eng
+                .add_schedule(ws, name, spec, command, extra, wake)
+                .map_err(map)?;
             Ok(to_text(&s))
         }
         "schedule_remove" => {
@@ -332,62 +334,106 @@ fn to_text<T: serde::Serialize>(v: &T) -> String {
 /// tool with an added required `workspace` argument.
 pub fn list_global() -> Value {
     let mut tools = vec![
-        tool("workspace_list", "List all registered workspaces.", json!({"type": "object", "properties": {}})),
-        tool("workspace_show", "Show one workspace by id.", json!({
-            "type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]
-        })),
-        tool("workspace_add", "Register + scaffold a new workspace (F1).", json!({
-            "type": "object",
-            "properties": {
-                "id": {"type": "string"},
-                "path": {"type": "string", "description": "Folder to use as the workspace repo."},
-                "name": {"type": "string"},
-                "agent": {"type": "string", "description": "Agent id (defaults to the default agent)."},
-                "remote": {"type": "string", "description": "Optional git remote URL."}
-            },
-            "required": ["id", "path"]
-        })),
-        tool("workspace_remove", "Remove a workspace from the registry (folder left on disk).", json!({
-            "type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]
-        })),
-        tool("agent_list", "List registered agent backends.", json!({"type": "object", "properties": {}})),
-        tool("agent_add", "Register an agent backend.", json!({
-            "type": "object",
-            "properties": {
-                "id": {"type": "string"},
-                "kind": {"type": "string", "description": "Backend kind (claudecode). Default claudecode."},
-                "name": {"type": "string"},
-                "command": {"type": "string", "description": "Launch command (default per kind)."}
-            },
-            "required": ["id"]
-        })),
-        tool("agent_remove", "Remove an agent backend (must be unused).", json!({
-            "type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]
-        })),
-        tool("agent_default", "Mark an agent as the default for new workspaces.", json!({
-            "type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]
-        })),
-        tool("mcp_add", "Register + wrap an upstream MCP server for a workspace (regenerates its .mcp.json).", json!({
-            "type": "object",
-            "properties": {
-                "workspace": {"type": "string"},
-                "id": {"type": "string", "description": "Server id (also the proxy entry name)."},
-                "command": {"type": "string", "description": "Upstream launch program."},
-                "args": {"type": "array", "items": {"type": "string"}},
-                "env": {"type": "object", "description": "KEY/VALUE environment for the upstream."},
-                "approval_tools": {"type": "array", "items": {"type": "string"}, "description": "Tools that must gate (fail closed)."},
-                "scope": {"type": "object", "description": "Scope warren enforces."}
-            },
-            "required": ["workspace", "id", "command"]
-        })),
-        tool("mcp_list", "List a workspace's registered MCP servers.", json!({
-            "type": "object", "properties": {"workspace": {"type": "string"}}, "required": ["workspace"]
-        })),
-        tool("mcp_remove", "Remove a workspace's MCP server (regenerates its .mcp.json).", json!({
-            "type": "object",
-            "properties": {"workspace": {"type": "string"}, "id": {"type": "string"}},
-            "required": ["workspace", "id"]
-        })),
+        tool(
+            "workspace_list",
+            "List all registered workspaces.",
+            json!({"type": "object", "properties": {}}),
+        ),
+        tool(
+            "workspace_show",
+            "Show one workspace by id.",
+            json!({
+                "type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]
+            }),
+        ),
+        tool(
+            "workspace_add",
+            "Register + scaffold a new workspace (F1).",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "path": {"type": "string", "description": "Folder to use as the workspace repo."},
+                    "name": {"type": "string"},
+                    "agent": {"type": "string", "description": "Agent id (defaults to the default agent)."},
+                    "remote": {"type": "string", "description": "Optional git remote URL."}
+                },
+                "required": ["id", "path"]
+            }),
+        ),
+        tool(
+            "workspace_remove",
+            "Remove a workspace from the registry (folder left on disk).",
+            json!({
+                "type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]
+            }),
+        ),
+        tool(
+            "agent_list",
+            "List registered agent backends.",
+            json!({"type": "object", "properties": {}}),
+        ),
+        tool(
+            "agent_add",
+            "Register an agent backend.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "kind": {"type": "string", "description": "Backend kind (claudecode). Default claudecode."},
+                    "name": {"type": "string"},
+                    "command": {"type": "string", "description": "Launch command (default per kind)."}
+                },
+                "required": ["id"]
+            }),
+        ),
+        tool(
+            "agent_remove",
+            "Remove an agent backend (must be unused).",
+            json!({
+                "type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]
+            }),
+        ),
+        tool(
+            "agent_default",
+            "Mark an agent as the default for new workspaces.",
+            json!({
+                "type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]
+            }),
+        ),
+        tool(
+            "mcp_add",
+            "Register + wrap an upstream MCP server for a workspace (regenerates its .mcp.json).",
+            json!({
+                "type": "object",
+                "properties": {
+                    "workspace": {"type": "string"},
+                    "id": {"type": "string", "description": "Server id (also the proxy entry name)."},
+                    "command": {"type": "string", "description": "Upstream launch program."},
+                    "args": {"type": "array", "items": {"type": "string"}},
+                    "env": {"type": "object", "description": "KEY/VALUE environment for the upstream."},
+                    "approval_tools": {"type": "array", "items": {"type": "string"}, "description": "Tools that must gate (fail closed)."},
+                    "scope": {"type": "object", "description": "Scope warren enforces."}
+                },
+                "required": ["workspace", "id", "command"]
+            }),
+        ),
+        tool(
+            "mcp_list",
+            "List a workspace's registered MCP servers.",
+            json!({
+                "type": "object", "properties": {"workspace": {"type": "string"}}, "required": ["workspace"]
+            }),
+        ),
+        tool(
+            "mcp_remove",
+            "Remove a workspace's MCP server (regenerates its .mcp.json).",
+            json!({
+                "type": "object",
+                "properties": {"workspace": {"type": "string"}, "id": {"type": "string"}},
+                "required": ["workspace", "id"]
+            }),
+        ),
     ];
     // Every per-workspace tool, with a `workspace` arg injected.
     if let Value::Array(base) = list() {
@@ -408,9 +454,7 @@ fn inject_workspace_arg(t: &mut Value) {
                 json!({"type": "string", "description": "Target workspace id."}),
             );
         }
-        let req = schema
-            .get_mut("required")
-            .and_then(Value::as_array_mut);
+        let req = schema.get_mut("required").and_then(Value::as_array_mut);
         match req {
             Some(arr) => arr.insert(0, json!("workspace")),
             None => {
@@ -429,7 +473,9 @@ pub fn call_global(eng: &mut Engine, name: &str, args: &Value) -> Result<String,
     let map = |e: warren_core::error::Error| e.to_string();
     match name {
         "workspace_list" => Ok(to_text(&eng.list_workspaces())),
-        "workspace_show" => Ok(to_text(eng.get_workspace(req_str(args, "id")?).map_err(map)?)),
+        "workspace_show" => Ok(to_text(
+            eng.get_workspace(req_str(args, "id")?).map_err(map)?,
+        )),
         "workspace_add" => {
             let id = req_str(args, "id")?;
             let path = req_str(args, "path")?;
@@ -451,7 +497,12 @@ pub fn call_global(eng: &mut Engine, name: &str, args: &Value) -> Result<String,
             let kind = AgentKind::parse(opt_str(args, "kind").unwrap_or("claudecode"))
                 .ok_or_else(|| "unknown agent kind".to_string())?;
             let a = eng
-                .add_agent(id, opt_str(args, "name").unwrap_or(""), kind, opt_str(args, "command").unwrap_or(""))
+                .add_agent(
+                    id,
+                    opt_str(args, "name").unwrap_or(""),
+                    kind,
+                    opt_str(args, "command").unwrap_or(""),
+                )
                 .map_err(map)?;
             Ok(format!("added agent '{}' → {}", a.id, a.command))
         }
@@ -479,10 +530,13 @@ pub fn call_global(eng: &mut Engine, name: &str, args: &Value) -> Result<String,
             };
             let id = server.id.clone();
             eng.add_mcp_server(ws, server).map_err(map)?;
-            Ok(format!("registered mcp server '{id}' on '{ws}' (.mcp.json regenerated)"))
+            Ok(format!(
+                "registered mcp server '{id}' on '{ws}' (.mcp.json regenerated)"
+            ))
         }
         "mcp_list" => Ok(to_text(
-            &eng.list_mcp_servers(req_str(args, "workspace")?).map_err(map)?,
+            &eng.list_mcp_servers(req_str(args, "workspace")?)
+                .map_err(map)?,
         )),
         "mcp_remove" => {
             eng.remove_mcp_server(req_str(args, "workspace")?, req_str(args, "id")?)
@@ -500,7 +554,11 @@ pub fn call_global(eng: &mut Engine, name: &str, args: &Value) -> Result<String,
 fn str_vec(args: &Value, key: &str) -> Vec<String> {
     args.get(key)
         .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
         .unwrap_or_default()
 }
 

@@ -238,7 +238,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path();
         write(repo, "facts/models.md", "Pinned model is claude-opus-4-8.");
-        write(repo, "lessons/retry.md", "Lesson: retries need jitter to avoid stampede.");
+        write(
+            repo,
+            "lessons/retry.md",
+            "Lesson: retries need jitter to avoid stampede.",
+        );
 
         let idx = MemoryIndex::open(repo).unwrap();
         assert_eq!(idx.rebuild().unwrap(), 2);
@@ -254,7 +258,11 @@ mod tests {
 
         // Self-heal: a new MD on disk makes the index stale until synced.
         assert!(!idx.sync_if_stale().unwrap());
-        write(repo, "facts/extra.md", "Workspace is the isolation boundary.");
+        write(
+            repo,
+            "facts/extra.md",
+            "Workspace is the isolation boundary.",
+        );
         assert!(idx.sync_if_stale().unwrap());
         assert_eq!(idx.search("isolation boundary", 10).unwrap().len(), 1);
     }

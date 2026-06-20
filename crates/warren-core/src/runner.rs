@@ -317,14 +317,21 @@ mod tests {
         )
         .unwrap();
         assert!(r.success);
-        let sid = r.session_id.expect("Claude Code run should mint a session id");
+        let sid = r
+            .session_id
+            .expect("Claude Code run should mint a session id");
         // Valid v4 UUID shape (36 chars, version nibble '4').
         assert_eq!(sid.len(), 36);
         assert_eq!(sid.as_bytes()[14], b'4');
 
         // The id + name are persisted in the run audit entry.
         let runs = repo.path().join(".agent/audit/runs");
-        let entry = std::fs::read_dir(&runs).unwrap().next().unwrap().unwrap().path();
+        let entry = std::fs::read_dir(&runs)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
         let logged: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(entry).unwrap()).unwrap();
         assert_eq!(logged["session_id"].as_str(), Some(sid.as_str()));
@@ -346,9 +353,15 @@ mod tests {
         )
         .unwrap();
         assert!(r.success);
-        let flag_at = r.stdout.find("--dangerously-skip-permissions").expect("flag echoed");
+        let flag_at = r
+            .stdout
+            .find("--dangerously-skip-permissions")
+            .expect("flag echoed");
         let session_at = r.stdout.find("--session-id").expect("session flag echoed");
-        assert!(flag_at < session_at, "extra args must precede warren's flags");
+        assert!(
+            flag_at < session_at,
+            "extra args must precede warren's flags"
+        );
     }
 
     #[test]
@@ -388,7 +401,12 @@ mod tests {
         assert_eq!(tmux, format!("warren-work-{sid}"));
 
         let runs = repo.path().join(".agent/audit/runs");
-        let entry = std::fs::read_dir(&runs).unwrap().next().unwrap().unwrap().path();
+        let entry = std::fs::read_dir(&runs)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
         let logged: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(entry).unwrap()).unwrap();
         assert_eq!(logged["mode"].as_str(), Some("interactive-detached"));

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use warren_types::{
     DoctorReport, McpServer, Schedule, ScheduleSpec, SensorBinding, SensorKind, Task, TaskState,
-    WrapPolicy, Workspace,
+    Workspace, WrapPolicy,
 };
 
 use crate::approval::{self, Proposal, Proposed};
@@ -430,7 +430,9 @@ impl Engine {
         let found = sessions::list(Some(ws))?
             .into_iter()
             .find(|s| s.name == target || s.session_id == target)
-            .ok_or_else(|| Error::Invalid(format!("no live session `{target}` in workspace {ws}")))?;
+            .ok_or_else(|| {
+                Error::Invalid(format!("no live session `{target}` in workspace {ws}"))
+            })?;
         sessions::kill(&found.name)?;
         Ok(found)
     }
@@ -603,12 +605,12 @@ mod tests {
             .unwrap();
 
         // `.mcp.json` now wires a `warren-mcp proxy whatsapp` entry.
-        let mcp: serde_json::Value = serde_json::from_str(
-            &std::fs::read_to_string(repo.path().join(".mcp.json")).unwrap(),
-        )
-        .unwrap();
+        let mcp: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(repo.path().join(".mcp.json")).unwrap())
+                .unwrap();
         assert_eq!(
-            mcp.pointer("/mcpServers/whatsapp/args/0").and_then(|v| v.as_str()),
+            mcp.pointer("/mcpServers/whatsapp/args/0")
+                .and_then(|v| v.as_str()),
             Some("proxy")
         );
 
@@ -628,10 +630,9 @@ mod tests {
 
         // Removing the server drops its proxy entry again.
         engine.remove_mcp_server("work", "whatsapp").unwrap();
-        let mcp: serde_json::Value = serde_json::from_str(
-            &std::fs::read_to_string(repo.path().join(".mcp.json")).unwrap(),
-        )
-        .unwrap();
+        let mcp: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(repo.path().join(".mcp.json")).unwrap())
+                .unwrap();
         assert!(mcp.pointer("/mcpServers/whatsapp").is_none());
     }
 
@@ -689,7 +690,10 @@ mod tests {
 
         // A freshly-scaffolded workspace is healthy.
         let report = engine.doctor("work").unwrap();
-        assert!(!report.has_failures(), "fresh scaffold should pass: {report:?}");
+        assert!(
+            !report.has_failures(),
+            "fresh scaffold should pass: {report:?}"
+        );
 
         // Break the entrypoints → doctor flags it, fix repairs it.
         std::fs::remove_file(repo.path().join("AGENTS.md")).unwrap();

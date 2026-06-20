@@ -8,7 +8,9 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use warren_types::{Agent, AgentKind, ApprovalPolicy, McpServer, SensorBinding, WrapPolicy, Workspace};
+use warren_types::{
+    Agent, AgentKind, ApprovalPolicy, McpServer, SensorBinding, Workspace, WrapPolicy,
+};
 
 use crate::error::{Error, Result};
 use crate::mcp_file;
@@ -81,7 +83,13 @@ impl Registry {
             .file
             .workspaces
             .iter()
-            .map(|w| (w.id.clone(), PathBuf::from(&w.repo_path), w.mcp_servers.clone()))
+            .map(|w| {
+                (
+                    w.id.clone(),
+                    PathBuf::from(&w.repo_path),
+                    w.mcp_servers.clone(),
+                )
+            })
             .collect();
         let mut migrated = false;
         for (id, repo, legacy) in list {
@@ -224,7 +232,9 @@ impl Registry {
             return Err(Error::Invalid("mcp server id is empty".into()));
         }
         if server.id == "warren" {
-            return Err(Error::Invalid("'warren' is reserved for the core server".into()));
+            return Err(Error::Invalid(
+                "'warren' is reserved for the core server".into(),
+            ));
         }
         let ws = self.get(ws_id)?;
         if ws.mcp_servers.iter().any(|s| s.id == server.id) {

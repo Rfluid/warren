@@ -26,8 +26,9 @@ use gpui::{
     actions, div, fill, point, prelude::*, px, relative, rgb, rgba, size, App, Bounds,
     ClipboardItem, ContentMask, Context, CursorStyle, Element, ElementId, ElementInputHandler,
     Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine,
-    SharedString, Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, WrappedLine,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
+    ShapedLine, SharedString, Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window,
+    WrappedLine,
 };
 
 use super::theme;
@@ -181,7 +182,13 @@ impl TextInput {
         min_lines: usize,
         max_lines: usize,
     ) -> Self {
-        Self::with_mode(cx, placeholder, true, min_lines.max(1), max_lines.max(min_lines.max(1)))
+        Self::with_mode(
+            cx,
+            placeholder,
+            true,
+            min_lines.max(1),
+            max_lines.max(min_lines.max(1)),
+        )
     }
 
     fn with_mode(
@@ -1163,7 +1170,13 @@ impl Element for MultiLineTextElement {
         let font_size = style.font_size.to_pixels(window.rem_size());
         let lines: Vec<WrappedLine> = window
             .text_system()
-            .shape_text(display_text, font_size, &runs, Some(bounds.size.width), None)
+            .shape_text(
+                display_text,
+                font_size,
+                &runs,
+                Some(bounds.size.width),
+                None,
+            )
             .map(|l| l.into_iter().collect())
             .unwrap_or_default();
 

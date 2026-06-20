@@ -303,9 +303,10 @@ impl WrapPolicy {
 fn value_strings(v: &serde_json::Value) -> Vec<String> {
     match v {
         serde_json::Value::String(s) => vec![s.clone()],
-        serde_json::Value::Array(a) => {
-            a.iter().filter_map(|x| x.as_str().map(String::from)).collect()
-        }
+        serde_json::Value::Array(a) => a
+            .iter()
+            .filter_map(|x| x.as_str().map(String::from))
+            .collect(),
         _ => Vec::new(),
     }
 }
