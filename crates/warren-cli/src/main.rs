@@ -50,7 +50,10 @@ enum Command {
     /// The approval queue (the safety gate).
     #[command(subcommand)]
     Queue(QueueCmd),
-    /// Cron-like schedules.
+    /// Named, reusable agent prompts you can run any time or schedule.
+    #[command(subcommand)]
+    Workflow(WorkflowCmd),
+    /// Cron-like schedules (each runs a workflow).
     #[command(subcommand)]
     Schedule(ScheduleCmd),
     /// Git sync (commit / push / pull / status).
@@ -297,21 +300,59 @@ enum QueueCmd {
 }
 
 #[derive(Subcommand)]
-enum ScheduleCmd {
-    /// Add a schedule: --every-minutes N or --daily-at HH:MM.
+enum WorkflowCmd {
+    /// Create a workflow (a named, reusable agent prompt).
     Add {
         workspace: String,
         name: String,
-        /// Prompt/command handed to the agent when due.
+        /// Prompt handed to the agent.
         command: String,
-        #[arg(long, conflicts_with = "daily_at")]
-        every_minutes: Option<u64>,
-        #[arg(long)]
-        daily_at: Option<String>,
         /// Extra CLI flag for the agent binary; repeatable
         /// (e.g. --arg --dangerously-skip-permissions).
         #[arg(long = "arg")]
         args: Vec<String>,
+    },
+    List {
+        workspace: String,
+    },
+    /// Edit a workflow's name/command/args.
+    Update {
+        workspace: String,
+        id: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        command: Option<String>,
+        /// Replace the agent flags; repeatable. Pass `--arg` zero times with
+        /// `--clear-args` to empty them.
+        #[arg(long = "arg")]
+        args: Vec<String>,
+        #[arg(long)]
+        clear_args: bool,
+    },
+    Remove {
+        workspace: String,
+        id: String,
+    },
+    /// Run a workflow once, immediately.
+    Run {
+        workspace: String,
+        id: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum ScheduleCmd {
+    /// Add a schedule that runs a workflow: --every-minutes N or --daily-at HH:MM.
+    Add {
+        workspace: String,
+        name: String,
+        /// Id of the workflow this schedule runs.
+        workflow_id: String,
+        #[arg(long, conflicts_with = "daily_at")]
+        every_minutes: Option<u64>,
+        #[arg(long)]
+        daily_at: Option<String>,
         /// Wake the machine from suspend so this run fires on time. Requires
         /// `warren timer wake-sync` (sudo) to (re)build the RTC-wake unit.
         /// Only wakes from suspend — not a full power-off.
@@ -400,6 +441,7 @@ fn main() -> Result<()> {
         Command::Doctor(c) => doctor(&eng, c)?,
         Command::Task(c) => task(&eng, c)?,
         Command::Queue(c) => queue(&eng, c)?,
+        Command::Workflow(c) => workflow(&eng, c)?,
         Command::Schedule(c) => schedule(&eng, c)?,
         Command::Sync(c) => sync(&eng, c)?,
         Command::Docker(c) => docker(&eng, c)?,
@@ -1187,15 +1229,66 @@ fn queue(eng: &Engine, c: QueueCmd) -> Result<()> {
     Ok(())
 }
 
+fn workflow(eng: &Engine, c: WorkflowCmd) -> Result<()> {
+    match c {
+        WorkflowCmd::Add {
+            workspace,
+            name,
+            command,
+            args,
+        } => {
+            let w = eng.add_workflow(&workspace, &name, &command, args)?;
+            println!("added workflow {} — {}", w.id, w.name);
+        }
+        WorkflowCmd::List { workspace } => {
+            let list = eng.list_workflows(&workspace)?;
+            if list.is_empty() {
+                println!("no workflows");
+            }
+            for w in list {
+                println!(
+                    "{:<14} {:<20} cmd={:?} args={:?}",
+                    w.id, w.name, w.command, w.args
+                );
+            }
+        }
+        WorkflowCmd::Update {
+            workspace,
+            id,
+            name,
+            command,
+            args,
+            clear_args,
+        } => {
+            let args = if clear_args || !args.is_empty() {
+                Some(args)
+            } else {
+                None
+            };
+            let w =
+                eng.update_workflow(&workspace, &id, name.as_deref(), command.as_deref(), args)?;
+            println!("updated workflow {} — {}", w.id, w.name);
+        }
+        WorkflowCmd::Remove { workspace, id } => {
+            eng.remove_workflow(&workspace, &id)?;
+            println!("removed workflow {id}");
+        }
+        WorkflowCmd::Run { workspace, id } => {
+            let (w, _result) = eng.run_workflow(&workspace, &id)?;
+            println!("launched workflow {} — {}", w.id, w.name);
+        }
+    }
+    Ok(())
+}
+
 fn schedule(eng: &Engine, c: ScheduleCmd) -> Result<()> {
     match c {
         ScheduleCmd::Add {
             workspace,
             name,
-            command,
+            workflow_id,
             every_minutes,
             daily_at,
-            args,
             wake,
         } => {
             let spec = match (every_minutes, daily_at) {
@@ -1206,8 +1299,11 @@ fn schedule(eng: &Engine, c: ScheduleCmd) -> Result<()> {
                 }
                 _ => anyhow::bail!("pass exactly one of --every-minutes or --daily-at HH:MM"),
             };
-            let s = eng.add_schedule(&workspace, &name, spec, &command, args, wake)?;
-            println!("added schedule {} — {}", s.id, s.name);
+            let s = eng.add_schedule(&workspace, &name, spec, &workflow_id, wake)?;
+            println!(
+                "added schedule {} — {} (workflow {})",
+                s.id, s.name, s.workflow_id
+            );
             if s.wake {
                 println!("  wake on — run `warren timer wake-sync` (sudo) to arm the RTC alarm");
             }
@@ -1219,8 +1315,8 @@ fn schedule(eng: &Engine, c: ScheduleCmd) -> Result<()> {
             }
             for s in list {
                 println!(
-                    "{:<14} {:<20} {:?} enabled={} wake={} cmd={:?} args={:?}",
-                    s.id, s.name, s.spec, s.enabled, s.wake, s.command, s.args
+                    "{:<14} {:<20} {:?} enabled={} wake={} workflow={}",
+                    s.id, s.name, s.spec, s.enabled, s.wake, s.workflow_id
                 );
             }
         }

@@ -51,10 +51,19 @@ pub fn run() -> Result<()> {
             println!("  [{}] {:?}  {}", t.id, t.state, t.title);
         }
 
+        let workflows = eng.list_workflows(&w.id).unwrap_or_default();
+        println!("WORKFLOWS ({})", workflows.len());
+        for wf in &workflows {
+            println!("  [{}] {}", wf.id, wf.name);
+        }
+
         let schedules = eng.list_schedules(&w.id).unwrap_or_default();
         println!("SCHEDULES ({})", schedules.len());
         for s in &schedules {
-            println!("  [{}] {} {:?} enabled={}", s.id, s.name, s.spec, s.enabled);
+            println!(
+                "  [{}] {} {:?} enabled={} workflow={}",
+                s.id, s.name, s.spec, s.enabled, s.workflow_id
+            );
         }
     }
 

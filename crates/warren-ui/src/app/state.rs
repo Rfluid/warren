@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, HashSet};
 use warren_core::Engine;
 use warren_types::{
     Agent, AgentKind, ApprovalRequest, DoctorReport, McpServer, Schedule, ScheduleSpec,
-    SensorBinding, SensorKind, Task, TaskState, Workspace, WrapPolicy,
+    SensorBinding, SensorKind, Task, TaskState, Workflow, Workspace, WrapPolicy,
 };
 
 /// Which main pane is showing.
@@ -24,6 +24,7 @@ use warren_types::{
 pub enum Pane {
     Approvals,
     Tasks,
+    Workflows,
     Schedules,
     Mcp,
     Doctor,
@@ -33,9 +34,10 @@ pub enum Pane {
 }
 
 impl Pane {
-    pub const ALL: [Pane; 8] = [
+    pub const ALL: [Pane; 9] = [
         Pane::Approvals,
         Pane::Tasks,
+        Pane::Workflows,
         Pane::Schedules,
         Pane::Mcp,
         Pane::Doctor,
@@ -47,6 +49,7 @@ impl Pane {
         match self {
             Pane::Approvals => "Approvals",
             Pane::Tasks => "Tasks",
+            Pane::Workflows => "Workflows",
             Pane::Schedules => "Schedules",
             Pane::Mcp => "MCP servers",
             Pane::Doctor => "Doctor",
@@ -99,6 +102,7 @@ pub struct AppState {
     /// "…more" toggle). Keyed by id so the choice survives reloads.
     pub expanded_tasks: HashSet<String>,
     pub schedules: Vec<Schedule>,
+    pub workflows: Vec<Workflow>,
     pub sensors: Vec<SensorBinding>,
     /// Wrapped upstream MCP servers (the proxy gate) for the selected workspace.
     pub mcp_servers: Vec<McpServer>,
@@ -116,6 +120,14 @@ pub struct AppState {
     pub schedule_cadence: Cadence,
     /// Wake-from-suspend toggle for the add-schedule form.
     pub schedule_wake: bool,
+    /// Workflow chosen in the add-schedule form (the schedule runs it).
+    pub schedule_workflow_id: Option<String>,
+    /// Whether the add-workflow form is open.
+    pub workflow_form_open: bool,
+    /// Workflow id awaiting a remove confirmation (two-step trash button).
+    pub confirm_remove_workflow: Option<String>,
+    /// Workflow being edited inline, if any.
+    pub editing_workflow_id: Option<String>,
     pub sensor_form_open: bool,
     pub sensor_kind: SensorKind,
     /// Whether the add-MCP-server form is open.
@@ -170,6 +182,7 @@ impl AppState {
             tasks: Vec::new(),
             expanded_tasks: HashSet::new(),
             schedules: Vec::new(),
+            workflows: Vec::new(),
             sensors: Vec::new(),
             mcp_servers: Vec::new(),
             doctor_report: None,
@@ -180,6 +193,10 @@ impl AppState {
             confirm_remove_schedule: None,
             schedule_cadence: Cadence::EveryMinutes,
             schedule_wake: false,
+            schedule_workflow_id: None,
+            workflow_form_open: false,
+            confirm_remove_workflow: None,
+            editing_workflow_id: None,
             sensor_form_open: false,
             sensor_kind: SensorKind::Discord,
             mcp_form_open: false,
@@ -279,6 +296,7 @@ impl AppState {
             self.approvals.clear();
             self.tasks.clear();
             self.schedules.clear();
+            self.workflows.clear();
             self.sensors.clear();
             return;
         };
@@ -289,6 +307,7 @@ impl AppState {
         self.tasks = self.engine.list_tasks(&id).unwrap_or_default();
         self.tasks.sort_by(|a, b| b.created_at.cmp(&a.created_at)); // newest first
         self.schedules = self.engine.list_schedules(&id).unwrap_or_default();
+        self.workflows = self.engine.list_workflows(&id).unwrap_or_default();
         self.sensors = self
             .current()
             .map(|w| w.sensors.clone())
@@ -445,16 +464,90 @@ impl AppState {
         });
     }
 
+    // ---- workflows ------------------------------------------------------
+
+    /// Display name for a workflow id (for schedule rows). Falls back to the id
+    /// if the workflow was deleted out from under the schedule.
+    pub fn workflow_name(&self, id: &str) -> String {
+        self.workflows
+            .iter()
+            .find(|w| w.id == id)
+            .map(|w| w.name.clone())
+            .unwrap_or_else(|| format!("{id} (missing)"))
+    }
+
+    pub fn add_workflow(&mut self, name: String, command: String, args: String) {
+        let ws = match self.require_ws() {
+            Ok(w) => w,
+            Err(e) => return self.fail(e),
+        };
+        if name.trim().is_empty() || command.trim().is_empty() {
+            return self.fail("workflow name and command are required");
+        }
+        let (name, command) = (name.trim().to_string(), command.trim().to_string());
+        let args: Vec<String> = args.split_whitespace().map(str::to_string).collect();
+        self.act(move |eng| {
+            let w = eng.add_workflow(&ws, &name, &command, args)?;
+            Ok(format!("Added workflow {} — {}", w.id, w.name))
+        });
+        self.workflow_form_open = false;
+    }
+
+    pub fn update_workflow(&mut self, id: String, name: String, command: String, args: String) {
+        let ws = match self.require_ws() {
+            Ok(w) => w,
+            Err(e) => return self.fail(e),
+        };
+        if name.trim().is_empty() || command.trim().is_empty() {
+            return self.fail("workflow name and command are required");
+        }
+        let (name, command) = (name.trim().to_string(), command.trim().to_string());
+        let args: Vec<String> = args.split_whitespace().map(str::to_string).collect();
+        self.act(move |eng| {
+            let w = eng.update_workflow(&ws, &id, Some(&name), Some(&command), Some(args))?;
+            Ok(format!("Updated workflow {} — {}", w.id, w.name))
+        });
+        self.editing_workflow_id = None;
+    }
+
+    pub fn remove_workflow(&mut self, id: String) {
+        let ws = match self.require_ws() {
+            Ok(w) => w,
+            Err(e) => return self.fail(e),
+        };
+        self.act(move |eng| {
+            eng.remove_workflow(&ws, &id)?;
+            Ok(format!("Removed workflow {id}"))
+        });
+    }
+
+    pub fn run_workflow(&mut self, id: String) {
+        let ws = match self.require_ws() {
+            Ok(w) => w,
+            Err(e) => return self.fail(e),
+        };
+        self.act(move |eng| {
+            let (w, result) = eng.run_workflow(&ws, &id)?;
+            if result.success {
+                match &result.session_id {
+                    Some(sid) => Ok(format!(
+                        "Launched workflow {} — {} (resume: claude -r {sid})",
+                        w.id, w.name
+                    )),
+                    None => Ok(format!("Launched workflow {} — {}", w.id, w.name)),
+                }
+            } else {
+                Ok(format!("Workflow {} failed to launch.", w.name))
+            }
+        });
+    }
+
     // ---- schedules (F7) -------------------------------------------------
 
-    // Thin passthrough from the add-schedule form fields to the engine; the
-    // arg count mirrors the form, not a design smell worth bundling.
-    #[allow(clippy::too_many_arguments)]
     pub fn add_schedule(
         &mut self,
         name: String,
-        command: String,
-        args: String,
+        workflow_id: Option<String>,
         cadence: Cadence,
         every_minutes: String,
         daily_at: String,
@@ -464,9 +557,12 @@ impl AppState {
             Ok(w) => w,
             Err(e) => return self.fail(e),
         };
-        if name.trim().is_empty() || command.trim().is_empty() {
-            return self.fail("schedule name and command are required");
+        if name.trim().is_empty() {
+            return self.fail("schedule name is required");
         }
+        let Some(workflow_id) = workflow_id else {
+            return self.fail("pick a workflow for the schedule to run");
+        };
         let spec = match cadence {
             Cadence::EveryMinutes => match every_minutes.trim().parse::<u64>() {
                 Ok(m) if m > 0 => ScheduleSpec::EveryMinutes { minutes: m },
@@ -477,10 +573,9 @@ impl AppState {
                 None => return self.fail("daily-at must be HH:MM (24h UTC)"),
             },
         };
-        let (name, command) = (name.trim().to_string(), command.trim().to_string());
-        let args: Vec<String> = args.split_whitespace().map(str::to_string).collect();
+        let name = name.trim().to_string();
         self.act(move |eng| {
-            let s = eng.add_schedule(&ws, &name, spec, &command, args, wake)?;
+            let s = eng.add_schedule(&ws, &name, spec, &workflow_id, wake)?;
             Ok(format!("Added schedule {} — {}", s.id, s.name))
         });
         self.schedule_form_open = false;

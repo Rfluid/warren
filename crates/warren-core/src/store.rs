@@ -11,11 +11,11 @@ use std::path::{Path, PathBuf};
 use rusqlite::{params, Connection, OptionalExtension};
 use warren_types::{
     ApprovalRequest, ApprovalState, Schedule, ScheduleSpec, SensorCursor, SensorKind, Task,
-    TaskState, WorkspaceId,
+    TaskState, Workflow, WorkspaceId,
 };
 
 use crate::error::Result;
-use crate::util::now;
+use crate::util::{new_id, now};
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS tasks (
@@ -40,12 +40,19 @@ CREATE TABLE IF NOT EXISTS approvals (
     created_at  INTEGER NOT NULL,
     decided_at  INTEGER
 );
+CREATE TABLE IF NOT EXISTS workflows (
+    id          TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    command     TEXT NOT NULL,
+    args        TEXT NOT NULL DEFAULT '[]',
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS schedules (
     id          TEXT PRIMARY KEY,
     name        TEXT NOT NULL,
     spec        TEXT NOT NULL,
-    command     TEXT NOT NULL,
-    args        TEXT NOT NULL DEFAULT '[]',
+    workflow_id TEXT NOT NULL,
     enabled     INTEGER NOT NULL DEFAULT 1,
     wake        INTEGER NOT NULL DEFAULT 0,
     last_run    INTEGER,
@@ -96,16 +103,9 @@ impl WorkspaceStore {
         // Migration for DBs created before `feedback` existed (F11). Ignored if
         // the column is already present.
         let _ = conn.execute("ALTER TABLE approvals ADD COLUMN feedback TEXT", []);
-        // Migration for DBs created before schedules carried agent args.
-        let _ = conn.execute(
-            "ALTER TABLE schedules ADD COLUMN args TEXT NOT NULL DEFAULT '[]'",
-            [],
-        );
-        // Migration for DBs created before the RTC-wake toggle.
-        let _ = conn.execute(
-            "ALTER TABLE schedules ADD COLUMN wake INTEGER NOT NULL DEFAULT 0",
-            [],
-        );
+        // Migration: pre-workflows schedules carried an inline prompt. Extract
+        // each into a workflow and rewrite the table to reference it.
+        migrate_legacy_schedules(&conn)?;
         let mut store = WorkspaceStore {
             conn,
             workspace: workspace.clone(),
@@ -295,20 +295,76 @@ impl WorkspaceStore {
         Ok(self.conn.query_row(sql, [], |r| r.get(0))?)
     }
 
+    // ---- workflows ------------------------------------------------------
+
+    pub fn upsert_workflow(&self, w: &Workflow) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO workflows (id,name,command,args,created_at,updated_at)
+             VALUES (?1,?2,?3,?4,?5,?6)
+             ON CONFLICT(id) DO UPDATE SET
+               name=?2, command=?3, args=?4, updated_at=?6",
+            params![
+                w.id,
+                w.name,
+                w.command,
+                serde_json::to_string(&w.args)?,
+                w.created_at,
+                w.updated_at,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_workflow(&self, id: &str) -> Result<bool> {
+        let n = self
+            .conn
+            .execute("DELETE FROM workflows WHERE id=?1", params![id])?;
+        Ok(n > 0)
+    }
+
+    pub fn get_workflow(&self, id: &str) -> Result<Option<Workflow>> {
+        let ws = self.workspace.clone();
+        Ok(self
+            .conn
+            .query_row("SELECT * FROM workflows WHERE id=?1", params![id], |r| {
+                row_to_workflow(r, &ws)
+            })
+            .optional()?)
+    }
+
+    pub fn list_workflows(&self) -> Result<Vec<Workflow>> {
+        let ws = self.workspace.clone();
+        let mut stmt = self
+            .conn
+            .prepare("SELECT * FROM workflows ORDER BY created_at")?;
+        let rows = stmt.query_map([], |r| row_to_workflow(r, &ws))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Is any schedule pointing at this workflow? Used to block deletes that
+    /// would orphan a schedule.
+    pub fn workflow_in_use(&self, id: &str) -> Result<bool> {
+        let n: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM schedules WHERE workflow_id=?1",
+            params![id],
+            |r| r.get(0),
+        )?;
+        Ok(n > 0)
+    }
+
     // ---- schedules ------------------------------------------------------
 
     pub fn upsert_schedule(&self, s: &Schedule) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO schedules (id,name,spec,command,args,enabled,wake,last_run,created_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+            "INSERT INTO schedules (id,name,spec,workflow_id,enabled,wake,last_run,created_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8)
              ON CONFLICT(id) DO UPDATE SET
-               name=?2, spec=?3, command=?4, args=?5, enabled=?6, wake=?7, last_run=?8",
+               name=?2, spec=?3, workflow_id=?4, enabled=?5, wake=?6, last_run=?7",
             params![
                 s.id,
                 s.name,
                 serde_json::to_string(&s.spec)?,
-                s.command,
-                serde_json::to_string(&s.args)?,
+                s.workflow_id,
                 s.enabled as i64,
                 s.wake as i64,
                 s.last_run,
@@ -397,6 +453,7 @@ impl WorkspaceStore {
         std::fs::create_dir_all(&dir)?;
         write_json(&dir.join("tasks.json"), &self.list_tasks()?)?;
         write_json(&dir.join("approvals.json"), &self.list_approvals(false)?)?;
+        write_json(&dir.join("workflows.json"), &self.list_workflows()?)?;
         write_json(&dir.join("schedules.json"), &self.list_schedules()?)?;
         write_json(&dir.join("cursors.json"), &self.list_cursors()?)?;
         Ok(())
@@ -407,7 +464,7 @@ impl WorkspaceStore {
         let dir = Self::state_dir(&self.repo_path);
         let tx = self.conn.transaction()?;
         tx.execute_batch(
-            "DELETE FROM tasks; DELETE FROM approvals; DELETE FROM schedules; DELETE FROM cursors;",
+            "DELETE FROM tasks; DELETE FROM approvals; DELETE FROM workflows; DELETE FROM schedules; DELETE FROM cursors;",
         )?;
         for t in read_json::<Task>(&dir.join("tasks.json"))? {
             tx.execute(
@@ -443,19 +500,54 @@ impl WorkspaceStore {
                 ],
             )?;
         }
-        for s in read_json::<Schedule>(&dir.join("schedules.json"))? {
+        for w in read_json::<Workflow>(&dir.join("workflows.json"))? {
             tx.execute(
-                "INSERT INTO schedules (id,name,spec,command,enabled,wake,last_run,created_at)
+                "INSERT INTO workflows (id,name,command,args,created_at,updated_at)
+                 VALUES (?1,?2,?3,?4,?5,?6)",
+                params![
+                    w.id,
+                    w.name,
+                    w.command,
+                    serde_json::to_string(&w.args)?,
+                    w.created_at,
+                    w.updated_at
+                ],
+            )?;
+        }
+        // Schedules are read as raw JSON so legacy entries (inline `command`/
+        // `args`, no `workflow_id`) can be converted to workflows on import.
+        for v in read_json::<serde_json::Value>(&dir.join("schedules.json"))? {
+            let name = v["name"].as_str().unwrap_or_default().to_string();
+            let created_at = v["created_at"].as_i64().unwrap_or_else(now);
+            let workflow_id = match v.get("workflow_id").and_then(|x| x.as_str()) {
+                Some(wid) => wid.to_string(),
+                None => {
+                    let wid = new_id("wf");
+                    let command = v["command"].as_str().unwrap_or_default().to_string();
+                    let args = v
+                        .get("args")
+                        .map(|a| a.to_string())
+                        .unwrap_or_else(|| "[]".into());
+                    tx.execute(
+                        "INSERT INTO workflows (id,name,command,args,created_at,updated_at)
+                         VALUES (?1,?2,?3,?4,?5,?5)",
+                        params![wid, name, command, args, created_at],
+                    )?;
+                    wid
+                }
+            };
+            tx.execute(
+                "INSERT INTO schedules (id,name,spec,workflow_id,enabled,wake,last_run,created_at)
                  VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
                 params![
-                    s.id,
-                    s.name,
-                    serde_json::to_string(&s.spec)?,
-                    s.command,
-                    s.enabled as i64,
-                    s.wake as i64,
-                    s.last_run,
-                    s.created_at
+                    v["id"].as_str().unwrap_or_default(),
+                    name,
+                    v["spec"].to_string(),
+                    workflow_id,
+                    v["enabled"].as_bool().unwrap_or(true) as i64,
+                    v["wake"].as_bool().unwrap_or(false) as i64,
+                    v["last_run"].as_i64(),
+                    created_at
                 ],
             )?;
         }
@@ -468,6 +560,89 @@ impl WorkspaceStore {
         tx.commit()?;
         Ok(())
     }
+}
+
+/// Convert a pre-workflows `schedules` table (inline `command`/`args`) into the
+/// workflow model: extract one workflow per schedule and rewrite the table to
+/// reference it via `workflow_id`. Idempotent — a no-op once migrated (detected
+/// by the absence of the legacy `command` column).
+fn migrate_legacy_schedules(conn: &Connection) -> Result<()> {
+    let legacy: bool = conn
+        .prepare("SELECT 1 FROM pragma_table_info('schedules') WHERE name='command'")?
+        .exists([])?;
+    if !legacy {
+        return Ok(());
+    }
+    // Ensure add-on columns exist so the read below never fails on very old DBs.
+    let _ = conn.execute(
+        "ALTER TABLE schedules ADD COLUMN args TEXT NOT NULL DEFAULT '[]'",
+        [],
+    );
+    let _ = conn.execute(
+        "ALTER TABLE schedules ADD COLUMN wake INTEGER NOT NULL DEFAULT 0",
+        [],
+    );
+    conn.execute_batch(
+        "CREATE TABLE schedules_v2 (
+            id          TEXT PRIMARY KEY,
+            name        TEXT NOT NULL,
+            spec        TEXT NOT NULL,
+            workflow_id TEXT NOT NULL,
+            enabled     INTEGER NOT NULL DEFAULT 1,
+            wake        INTEGER NOT NULL DEFAULT 0,
+            last_run    INTEGER,
+            created_at  INTEGER NOT NULL
+        );",
+    )?;
+    // (id, name, spec, command, args, enabled, wake, last_run, created_at)
+    type LegacyRow = (
+        String,
+        String,
+        String,
+        String,
+        String,
+        i64,
+        i64,
+        Option<i64>,
+        i64,
+    );
+    let rows: Vec<LegacyRow> = {
+        let mut stmt = conn.prepare(
+            "SELECT id,name,spec,command,args,enabled,wake,last_run,created_at FROM schedules",
+        )?;
+        let v = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get::<_, Option<String>>(4)?
+                        .unwrap_or_else(|| "[]".into()),
+                    r.get(5)?,
+                    r.get::<_, Option<i64>>(6)?.unwrap_or(0),
+                    r.get(7)?,
+                    r.get(8)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        v
+    };
+    for (id, name, spec, command, args, enabled, wake, last_run, created_at) in rows {
+        let wf_id = new_id("wf");
+        conn.execute(
+            "INSERT INTO workflows (id,name,command,args,created_at,updated_at)
+             VALUES (?1,?2,?3,?4,?5,?5)",
+            params![wf_id, name, command, args, created_at],
+        )?;
+        conn.execute(
+            "INSERT INTO schedules_v2 (id,name,spec,workflow_id,enabled,wake,last_run,created_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+            params![id, name, spec, wf_id, enabled, wake, last_run, created_at],
+        )?;
+    }
+    conn.execute_batch("DROP TABLE schedules; ALTER TABLE schedules_v2 RENAME TO schedules;")?;
+    Ok(())
 }
 
 fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> Result<()> {
@@ -529,13 +704,24 @@ fn row_to_schedule(r: &rusqlite::Row, ws: &WorkspaceId) -> rusqlite::Result<Sche
         name: r.get("name")?,
         spec: serde_json::from_str::<ScheduleSpec>(&spec_str)
             .unwrap_or(ScheduleSpec::EveryMinutes { minutes: 60 }),
-        command: r.get("command")?,
-        args: serde_json::from_str(&r.get::<_, String>("args").unwrap_or_else(|_| "[]".into()))
-            .unwrap_or_default(),
+        workflow_id: r.get("workflow_id")?,
         enabled: r.get::<_, i64>("enabled")? != 0,
         wake: r.get::<_, i64>("wake").unwrap_or(0) != 0,
         last_run: r.get("last_run")?,
         created_at: r.get("created_at")?,
+    })
+}
+
+fn row_to_workflow(r: &rusqlite::Row, ws: &WorkspaceId) -> rusqlite::Result<Workflow> {
+    Ok(Workflow {
+        id: r.get("id")?,
+        workspace: ws.clone(),
+        name: r.get("name")?,
+        command: r.get("command")?,
+        args: serde_json::from_str(&r.get::<_, String>("args").unwrap_or_else(|_| "[]".into()))
+            .unwrap_or_default(),
+        created_at: r.get("created_at")?,
+        updated_at: r.get::<_, Option<i64>>("updated_at")?.unwrap_or(0),
     })
 }
 
@@ -604,5 +790,101 @@ pub fn new_task(
         auto,
         created_at: ts,
         updated_at: ts,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    /// A pre-workflows DB (inline schedule command/args) migrates on open: each
+    /// schedule becomes a workflow + a reference, preserving name/spec/last_run.
+    #[test]
+    fn legacy_schedules_migrate_to_workflows() {
+        let repo = tempdir().unwrap();
+        let db_path = WorkspaceStore::db_path(repo.path());
+        std::fs::create_dir_all(db_path.parent().unwrap()).unwrap();
+
+        // Hand-build a legacy DB: schedules carry the prompt inline, no workflows.
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE schedules (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL, spec TEXT NOT NULL,
+                    command TEXT NOT NULL, args TEXT NOT NULL DEFAULT '[]',
+                    enabled INTEGER NOT NULL DEFAULT 1, wake INTEGER NOT NULL DEFAULT 0,
+                    last_run INTEGER, created_at INTEGER NOT NULL
+                );",
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO schedules (id,name,spec,command,args,enabled,wake,last_run,created_at)
+                 VALUES ('sch-1','nightly','{\"every_minutes\":{\"minutes\":60}}',
+                         'do the nightly thing','[\"--flag\"]',1,0,42,100)",
+                [],
+            )
+            .unwrap();
+        }
+
+        let store = WorkspaceStore::open(&"work".to_string(), repo.path()).unwrap();
+
+        let workflows = store.list_workflows().unwrap();
+        assert_eq!(workflows.len(), 1, "one workflow extracted");
+        let wf = &workflows[0];
+        assert_eq!(wf.name, "nightly");
+        assert_eq!(wf.command, "do the nightly thing");
+        assert_eq!(wf.args, vec!["--flag".to_string()]);
+
+        let schedules = store.list_schedules().unwrap();
+        assert_eq!(schedules.len(), 1);
+        let s = &schedules[0];
+        assert_eq!(s.id, "sch-1");
+        assert_eq!(s.name, "nightly");
+        assert_eq!(s.workflow_id, wf.id, "schedule references the new workflow");
+        assert_eq!(s.last_run, Some(42), "last_run preserved");
+        assert!(matches!(s.spec, ScheduleSpec::EveryMinutes { minutes: 60 }));
+
+        // Re-opening is idempotent — no duplicate workflow.
+        drop(store);
+        let store2 = WorkspaceStore::open(&"work".to_string(), repo.path()).unwrap();
+        assert_eq!(store2.list_workflows().unwrap().len(), 1);
+        assert_eq!(store2.list_schedules().unwrap().len(), 1);
+    }
+
+    /// A fresh checkout whose git-text `schedules.json` predates workflows (no
+    /// `workflow_id`, inline command/args, no `workflows.json`) rebuilds the DB
+    /// with a synthesized workflow per schedule.
+    #[test]
+    fn legacy_text_state_imports_with_workflows() {
+        let repo = tempdir().unwrap();
+        let dir = WorkspaceStore::state_dir(repo.path());
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("schedules.json"),
+            r#"[{"id":"sch-9","name":"weekly","spec":{"daily_at":{"hour":3,"minute":30}},
+                "command":"sweep the repo","args":["--yolo"],"enabled":true,"wake":false,
+                "last_run":null,"created_at":7}]"#,
+        )
+        .unwrap();
+
+        // No working DB yet → open() rebuilds it from text via import_text.
+        let store = WorkspaceStore::open(&"work".to_string(), repo.path()).unwrap();
+
+        let workflows = store.list_workflows().unwrap();
+        assert_eq!(workflows.len(), 1);
+        assert_eq!(workflows[0].command, "sweep the repo");
+        assert_eq!(workflows[0].args, vec!["--yolo".to_string()]);
+
+        let schedules = store.list_schedules().unwrap();
+        assert_eq!(schedules.len(), 1);
+        assert_eq!(schedules[0].workflow_id, workflows[0].id);
+        assert!(matches!(
+            schedules[0].spec,
+            ScheduleSpec::DailyAt {
+                hour: 3,
+                minute: 30
+            }
+        ));
     }
 }

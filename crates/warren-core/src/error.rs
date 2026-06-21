@@ -19,6 +19,12 @@ pub enum Error {
     #[error("schedule not found: {0}")]
     ScheduleNotFound(String),
 
+    #[error("workflow not found: {0}")]
+    WorkflowNotFound(String),
+
+    #[error("workflow {0} is in use by a schedule")]
+    WorkflowInUse(String),
+
     #[error("approval {0} is not pending (state: {1})")]
     ApprovalNotPending(String, String),
 

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use warren_types::{
     DoctorReport, McpServer, Schedule, ScheduleSpec, SensorBinding, SensorKind, Task, TaskState,
-    Workspace, WrapPolicy,
+    Workflow, Workspace, WrapPolicy,
 };
 
 use crate::approval::{self, Proposal, Proposed};
@@ -305,6 +305,85 @@ impl Engine {
         MemoryIndex::open(&repo)?.rebuild()
     }
 
+    // ---- workflows ------------------------------------------------------
+
+    /// Create a named, reusable workflow (an agent prompt runnable any time).
+    pub fn add_workflow(
+        &self,
+        ws: &str,
+        name: &str,
+        command: &str,
+        args: Vec<String>,
+    ) -> Result<Workflow> {
+        let store = self.store(ws)?;
+        let w = scheduler::new_workflow(&ws.to_string(), name, command, args);
+        store.upsert_workflow(&w)?;
+        Ok(w)
+    }
+
+    pub fn list_workflows(&self, ws: &str) -> Result<Vec<Workflow>> {
+        self.store(ws)?.list_workflows()
+    }
+
+    pub fn get_workflow(&self, ws: &str, id: &str) -> Result<Workflow> {
+        self.store(ws)?
+            .get_workflow(id)?
+            .ok_or_else(|| Error::WorkflowNotFound(id.to_string()))
+    }
+
+    /// Edit an existing workflow's name/command/args in place.
+    pub fn update_workflow(
+        &self,
+        ws: &str,
+        id: &str,
+        name: Option<&str>,
+        command: Option<&str>,
+        args: Option<Vec<String>>,
+    ) -> Result<Workflow> {
+        let store = self.store(ws)?;
+        let mut w = store
+            .get_workflow(id)?
+            .ok_or_else(|| Error::WorkflowNotFound(id.to_string()))?;
+        if let Some(n) = name {
+            w.name = n.to_string();
+        }
+        if let Some(c) = command {
+            w.command = c.to_string();
+        }
+        if let Some(a) = args {
+            w.args = a;
+        }
+        w.updated_at = now();
+        store.upsert_workflow(&w)?;
+        Ok(w)
+    }
+
+    /// Delete a workflow. Refuses if any schedule still references it.
+    pub fn remove_workflow(&self, ws: &str, id: &str) -> Result<()> {
+        let store = self.store(ws)?;
+        if store.workflow_in_use(id)? {
+            return Err(Error::WorkflowInUse(id.to_string()));
+        }
+        if !store.delete_workflow(id)? {
+            return Err(Error::WorkflowNotFound(id.to_string()));
+        }
+        Ok(())
+    }
+
+    /// Run a workflow once, immediately, in a detached interactive session.
+    pub fn run_workflow(&self, ws: &str, id: &str) -> Result<(Workflow, RunResult)> {
+        let workspace = self.registry.get(ws)?.clone();
+        let command = self.registry.agent_command(&workspace);
+        let kind = self.registry.agent_kind(&workspace);
+        let w = self
+            .store(ws)?
+            .get_workflow(id)?
+            .ok_or_else(|| Error::WorkflowNotFound(id.to_string()))?;
+        let result =
+            runner::spawn_detached(&workspace, &command, kind, &w.name, &w.command, &w.args)?;
+        Ok((w, result))
+    }
+
     // ---- schedules (F7) -------------------------------------------------
 
     pub fn add_schedule(
@@ -312,12 +391,15 @@ impl Engine {
         ws: &str,
         name: &str,
         spec: ScheduleSpec,
-        command: &str,
-        args: Vec<String>,
+        workflow_id: &str,
         wake: bool,
     ) -> Result<Schedule> {
         let store = self.store(ws)?;
-        let s = scheduler::new_schedule(&ws.to_string(), name, spec, command, args, wake);
+        // Reject a schedule that points at a workflow that doesn't exist.
+        if store.get_workflow(workflow_id)?.is_none() {
+            return Err(Error::WorkflowNotFound(workflow_id.to_string()));
+        }
+        let s = scheduler::new_schedule(&ws.to_string(), name, spec, workflow_id, wake);
         store.upsert_schedule(&s)?;
         Ok(s)
     }
@@ -373,11 +455,14 @@ impl Engine {
             .into_iter()
             .find(|x| x.id == id)
             .ok_or_else(|| Error::ScheduleNotFound(id.to_string()))?;
+        let wf = store
+            .get_workflow(&s.workflow_id)?
+            .ok_or_else(|| Error::WorkflowNotFound(s.workflow_id.clone()))?;
         // Name the session after the schedule so it's recognizable in Claude's
         // `/resume` picker and the run audit. Schedules launch interactively and
         // detached (tmux) so the spawned session is resumable + picker-visible.
         let result =
-            runner::spawn_detached(&workspace, &command, kind, &s.name, &s.command, &s.args)?;
+            runner::spawn_detached(&workspace, &command, kind, &s.name, &wf.command, &wf.args)?;
         s.last_run = Some(now());
         store.upsert_schedule(&s)?;
         Ok((s, result))
@@ -392,11 +477,17 @@ impl Engine {
         let store = self.store(ws)?;
         let mut fired = Vec::new();
         for mut s in scheduler::due(&store, None)? {
+            // Skip a schedule whose workflow was deleted out from under it rather
+            // than aborting the whole tick.
+            let wf = match store.get_workflow(&s.workflow_id)? {
+                Some(wf) => wf,
+                None => continue,
+            };
             // Name the session after the schedule so it's recognizable in
             // Claude's `/resume` picker and the run audit. Detached + interactive
             // (tmux) so the spawned session is resumable + picker-visible.
             let result =
-                runner::spawn_detached(&workspace, &command, kind, &s.name, &s.command, &s.args)?;
+                runner::spawn_detached(&workspace, &command, kind, &s.name, &wf.command, &wf.args)?;
             s.last_run = Some(now());
             store.upsert_schedule(&s)?;
             fired.push((s, result));
@@ -649,13 +740,15 @@ mod tests {
             .unwrap();
 
         // Added with wake=true → persisted as true.
+        let wf = engine
+            .add_workflow("work", "nightly", "do the nightly thing", vec![])
+            .unwrap();
         let s = engine
             .add_schedule(
                 "work",
                 "nightly",
                 ScheduleSpec::DailyAt { hour: 3, minute: 0 },
-                "do the nightly thing",
-                vec![],
+                &wf.id,
                 true,
             )
             .unwrap();

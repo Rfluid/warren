@@ -82,18 +82,47 @@ pub fn list() -> Value {
             "properties": {"id": {"type": "string"}},
             "required": ["id"]
         })),
-        tool("schedule_list", "List the workspace's schedules.", json!({"type": "object", "properties": {}})),
-        tool("schedule_add", "Add a schedule. Pass exactly one of every_minutes or daily_at (HH:MM, UTC).", json!({
+        tool("workflow_list", "List the workspace's workflows (named, reusable agent prompts).", json!({"type": "object", "properties": {}})),
+        tool("workflow_add", "Create a workflow: a named agent prompt you can run any time or attach to a schedule.", json!({
             "type": "object",
             "properties": {
                 "name": {"type": "string"},
-                "command": {"type": "string", "description": "Prompt handed to the agent when due."},
-                "args": {"type": "array", "items": {"type": "string"}, "description": "Extra CLI flags for the agent binary, e.g. [\"--dangerously-skip-permissions\"]."},
+                "command": {"type": "string", "description": "Prompt handed to the agent."},
+                "args": {"type": "array", "items": {"type": "string"}, "description": "Extra CLI flags for the agent binary, e.g. [\"--dangerously-skip-permissions\"]."}
+            },
+            "required": ["name","command"]
+        })),
+        tool("workflow_update", "Edit a workflow's name, command, and/or args by id.", json!({
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "name": {"type": "string"},
+                "command": {"type": "string"},
+                "args": {"type": "array", "items": {"type": "string"}}
+            },
+            "required": ["id"]
+        })),
+        tool("workflow_remove", "Delete a workflow by id. Fails if a schedule still references it.", json!({
+            "type": "object",
+            "properties": {"id": {"type": "string"}},
+            "required": ["id"]
+        })),
+        tool("workflow_run", "Run a workflow once, immediately, by id.", json!({
+            "type": "object",
+            "properties": {"id": {"type": "string"}},
+            "required": ["id"]
+        })),
+        tool("schedule_list", "List the workspace's schedules.", json!({"type": "object", "properties": {}})),
+        tool("schedule_add", "Add a schedule that runs a workflow. Pass exactly one of every_minutes or daily_at (HH:MM, UTC).", json!({
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Label for the schedule (also the spawned session name)."},
+                "workflow_id": {"type": "string", "description": "Id of the workflow this schedule runs."},
                 "every_minutes": {"type": "integer"},
                 "daily_at": {"type": "string", "description": "HH:MM in 24h UTC."},
                 "wake": {"type": "boolean", "description": "Wake the machine from suspend so the run fires on time. Needs `warren timer wake-sync` (sudo) to arm the RTC alarm. Only wakes from suspend, not full power-off."}
             },
-            "required": ["name","command"]
+            "required": ["name","workflow_id"]
         })),
         tool("schedule_remove", "Remove a schedule by id.", json!({
             "type": "object",
@@ -232,15 +261,40 @@ pub fn call(eng: &Engine, ws: &str, name: &str, args: &Value) -> Result<String, 
             let a = eng.get_approval(ws, req_str(args, "id")?).map_err(map)?;
             Ok(to_text(&a))
         }
+        "workflow_list" => Ok(to_text(&eng.list_workflows(ws).map_err(map)?)),
+        "workflow_add" => {
+            let name = req_str(args, "name")?;
+            let command = req_str(args, "command")?;
+            let extra = str_vec(args, "args");
+            let w = eng.add_workflow(ws, name, command, extra).map_err(map)?;
+            Ok(to_text(&w))
+        }
+        "workflow_update" => {
+            let id = req_str(args, "id")?;
+            let name = opt_str(args, "name");
+            let command = opt_str(args, "command");
+            let extra = args.get("args").map(|_| str_vec(args, "args"));
+            let w = eng
+                .update_workflow(ws, id, name, command, extra)
+                .map_err(map)?;
+            Ok(to_text(&w))
+        }
+        "workflow_remove" => {
+            eng.remove_workflow(ws, req_str(args, "id")?).map_err(map)?;
+            Ok("removed".into())
+        }
+        "workflow_run" => {
+            let (w, _result) = eng.run_workflow(ws, req_str(args, "id")?).map_err(map)?;
+            Ok(format!("launched workflow {} — {}", w.id, w.name))
+        }
         "schedule_list" => Ok(to_text(&eng.list_schedules(ws).map_err(map)?)),
         "schedule_add" => {
             let name = req_str(args, "name")?;
-            let command = req_str(args, "command")?;
+            let workflow_id = req_str(args, "workflow_id")?;
             let spec = schedule_spec(args)?;
-            let extra = str_vec(args, "args");
             let wake = args.get("wake").and_then(Value::as_bool).unwrap_or(false);
             let s = eng
-                .add_schedule(ws, name, spec, command, extra, wake)
+                .add_schedule(ws, name, spec, workflow_id, wake)
                 .map_err(map)?;
             Ok(to_text(&s))
         }

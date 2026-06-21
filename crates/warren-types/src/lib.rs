@@ -529,7 +529,28 @@ impl TaskState {
     }
 }
 
-/// A cron-like schedule entry: agent work that runs in the workspace on a tick.
+/// A named, reusable unit of agent work: a prompt (+ optional agent flags) that
+/// can be run any time on demand or fired by a [`Schedule`]. Workflows are
+/// durable, git-synced state like tasks/schedules.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Workflow {
+    pub id: String,
+    pub workspace: WorkspaceId,
+    /// Human-readable name (e.g. "nightly dep update").
+    pub name: String,
+    /// The prompt/command handed to the agent runner.
+    pub command: String,
+    /// Extra CLI flags passed to the agent binary on each run (e.g.
+    /// `--dangerously-skip-permissions`). Inserted before warren's own
+    /// `--session-id`/`-p` flags.
+    #[serde(default)]
+    pub args: Vec<String>,
+    pub created_at: Timestamp,
+    #[serde(default)]
+    pub updated_at: Timestamp,
+}
+
+/// A cron-like schedule entry: runs a [`Workflow`] in the workspace on a tick.
 /// Scheduled output follows the task's own commit/approval setting (F7).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Schedule {
@@ -538,13 +559,8 @@ pub struct Schedule {
     /// What this entry does, human-readable (e.g. "nightly dep update").
     pub name: String,
     pub spec: ScheduleSpec,
-    /// The prompt/command handed to the agent runner when due.
-    pub command: String,
-    /// Extra CLI flags passed to the agent binary on each run (e.g.
-    /// `--dangerously-skip-permissions`). Inserted before warren's own
-    /// `--session-id`/`-p` flags.
-    #[serde(default)]
-    pub args: Vec<String>,
+    /// The workflow this schedule runs when due.
+    pub workflow_id: String,
     pub enabled: bool,
     /// Wake the machine from suspend so this run fires on time. Backed by an
     /// RTC-wake system timer (see `warren timer wake-sync`). Only wakes from

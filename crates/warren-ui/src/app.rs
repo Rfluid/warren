@@ -179,10 +179,16 @@ struct Warren {
     task_title: Entity<TextInput>,
     task_detail: Entity<TextInput>,
 
+    // Add-workflow form + edit-workflow form.
+    wf_name: Entity<TextInput>,
+    wf_command: Entity<TextInput>,
+    wf_args: Entity<TextInput>,
+    edit_wf_name: Entity<TextInput>,
+    edit_wf_command: Entity<TextInput>,
+    edit_wf_args: Entity<TextInput>,
+
     // Add-schedule form.
     sched_name: Entity<TextInput>,
-    sched_command: Entity<TextInput>,
-    sched_args: Entity<TextInput>,
     sched_every: Entity<TextInput>,
     sched_daily: Entity<TextInput>,
 
@@ -221,9 +227,13 @@ impl Warren {
             edit_agent_command: mk(cx, "launch command"),
             task_title: mk(cx, "task title"),
             task_detail: mk_multi(cx, "detail (optional)", 3, 10),
+            wf_name: mk(cx, "name (e.g. nightly dep update)"),
+            wf_command: mk_multi(cx, "prompt/command for the agent", 2, 8),
+            wf_args: mk(cx, "extra agent flags (space-separated, optional)"),
+            edit_wf_name: mk(cx, "name"),
+            edit_wf_command: mk_multi(cx, "prompt/command for the agent", 2, 8),
+            edit_wf_args: mk(cx, "extra agent flags (space-separated, optional)"),
             sched_name: mk(cx, "name (e.g. nightly dep update)"),
-            sched_command: mk_multi(cx, "prompt/command for the agent", 2, 8),
-            sched_args: mk(cx, "extra agent flags (space-separated, optional)"),
             sched_every: mk(cx, "minutes"),
             sched_daily: mk(cx, "HH:MM"),
             sensor_scope: mk(cx, "channel id / chat jid / JQL"),
@@ -893,6 +903,7 @@ impl Warren {
                 .filter(|a| a.state == ApprovalState::Pending)
                 .count(),
             Pane::Tasks => self.state.tasks.len(),
+            Pane::Workflows => self.state.workflows.len(),
             Pane::Schedules => self.state.schedules.len(),
             Pane::Mcp => self.state.mcp_servers.len(),
             Pane::Doctor => self
@@ -927,6 +938,7 @@ impl Warren {
         match self.state.pane {
             Pane::Approvals => self.render_approvals(cx).into_any_element(),
             Pane::Tasks => self.render_tasks(cx).into_any_element(),
+            Pane::Workflows => self.render_workflows(cx).into_any_element(),
             Pane::Schedules => self.render_schedules(cx).into_any_element(),
             Pane::Mcp => self.render_mcp(cx).into_any_element(),
             Pane::Doctor => self.render_doctor(cx).into_any_element(),
@@ -1644,6 +1656,229 @@ impl Warren {
             )
     }
 
+    // ---- Workflows ------------------------------------------------------
+
+    fn render_workflows(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows = self
+            .state
+            .workflows
+            .iter()
+            .enumerate()
+            .map(|(ix, w)| {
+                // Editing this one? Swap the row for the inline edit form.
+                if self.state.editing_workflow_id.as_deref() == Some(w.id.as_str()) {
+                    return self.render_workflow_edit_form(cx).into_any_element();
+                }
+                let run_id = w.id.clone();
+                let edit_id = w.id.clone();
+                let edit_name = w.name.clone();
+                let edit_cmd = w.command.clone();
+                let edit_args = w.args.join(" ");
+                let rm_id = w.id.clone();
+                let armed = self.state.confirm_remove_workflow.as_deref() == Some(w.id.as_str());
+                let arm_id = w.id.clone();
+                let cancel_id = w.id.clone();
+                let mut buttons =
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(ghost(("wf-run", ix), "Run now", theme::ACCENT).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.state.run_workflow(run_id.clone());
+                                cx.notify();
+                            }),
+                        ))
+                        .child(
+                            icon_ghost(("wf-edit", ix), "icons/pencil.svg", theme::ACCENT)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.state.editing_workflow_id = Some(edit_id.clone());
+                                    this.edit_wf_name
+                                        .update(cx, |i, cx| i.set_content(edit_name.clone(), cx));
+                                    this.edit_wf_command
+                                        .update(cx, |i, cx| i.set_content(edit_cmd.clone(), cx));
+                                    this.edit_wf_args
+                                        .update(cx, |i, cx| i.set_content(edit_args.clone(), cx));
+                                    cx.notify();
+                                })),
+                        );
+                if armed {
+                    buttons = buttons
+                        .child(faint("Remove?"))
+                        .child(
+                            icon_ghost(("wf-rm-ok", ix), "icons/check.svg", theme::DANGER)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.state.remove_workflow(rm_id.clone());
+                                    this.state.confirm_remove_workflow = None;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            icon_ghost(("wf-rm-no", ix), "icons/x.svg", theme::MUTED).on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    if this.state.confirm_remove_workflow.as_deref()
+                                        == Some(cancel_id.as_str())
+                                    {
+                                        this.state.confirm_remove_workflow = None;
+                                    }
+                                    cx.notify();
+                                }),
+                            ),
+                        );
+                } else {
+                    buttons = buttons.child(
+                        icon_ghost(("wf-rm", ix), "icons/trash.svg", theme::DANGER).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.state.confirm_remove_workflow = Some(arm_id.clone());
+                                cx.notify();
+                            }),
+                        ),
+                    );
+                }
+                card()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(sel(("wf-name", ix), w.name.clone())),
+                            )
+                            .children(if w.args.is_empty() {
+                                None
+                            } else {
+                                Some(sel_chip(("wf-args", ix), w.args.join(" "), theme::MUTED))
+                            })
+                            .child(div().flex_1())
+                            .child(sel_faint(("wf-id", ix), w.id.clone())),
+                    )
+                    .child(sel_muted(
+                        ("wf-cmd", ix),
+                        format!("$ {}", format::truncate(&w.command, 160)),
+                    ))
+                    .child(buttons)
+                    .into_any_element()
+            })
+            .collect::<Vec<_>>();
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(section_title("Workflows"))
+                    .child(
+                        ghost(
+                            "wf-add-toggle",
+                            if self.state.workflow_form_open {
+                                "−"
+                            } else {
+                                "+ Add"
+                            },
+                            theme::ACCENT,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.state.workflow_form_open = !this.state.workflow_form_open;
+                            cx.notify();
+                        })),
+                    ),
+            )
+            .children(if self.state.workflow_form_open {
+                Some(self.render_workflow_form(cx))
+            } else {
+                None
+            })
+            .children(if self.state.workflows.is_empty() {
+                Some(card().child(muted("No workflows.")))
+            } else {
+                None
+            })
+            .children(rows)
+    }
+
+    fn render_workflow_form(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        card()
+            .child(section_title("New workflow"))
+            .child(field("Name", &self.wf_name))
+            .child(field("Command", &self.wf_command))
+            .child(field("Agent flags", &self.wf_args))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .child(
+                        button("wf-create", "Add", theme::ACCENT, theme::ON_ACCENT).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                let name = this.wf_name.read(cx).content();
+                                let command = this.wf_command.read(cx).content();
+                                let args = this.wf_args.read(cx).content();
+                                this.state.add_workflow(name, command, args);
+                                if !this.state.status_is_error {
+                                    this.wf_name.update(cx, |i, cx| i.clear(cx));
+                                    this.wf_command.update(cx, |i, cx| i.clear(cx));
+                                    this.wf_args.update(cx, |i, cx| i.clear(cx));
+                                }
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(
+                        ghost("wf-cancel", "Cancel", theme::MUTED).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.state.workflow_form_open = false;
+                                cx.notify();
+                            },
+                        )),
+                    ),
+            )
+    }
+
+    fn render_workflow_edit_form(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        card()
+            .child(section_title("Edit workflow"))
+            .child(field("Name", &self.edit_wf_name))
+            .child(field("Command", &self.edit_wf_command))
+            .child(field("Agent flags", &self.edit_wf_args))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .child(
+                        button("wf-save", "Save", theme::ACCENT, theme::ON_ACCENT).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                let Some(id) = this.state.editing_workflow_id.clone() else {
+                                    return;
+                                };
+                                let name = this.edit_wf_name.read(cx).content();
+                                let command = this.edit_wf_command.read(cx).content();
+                                let args = this.edit_wf_args.read(cx).content();
+                                this.state.update_workflow(id, name, command, args);
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(
+                        ghost("wf-edit-cancel", "Cancel", theme::MUTED).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.state.editing_workflow_id = None;
+                                cx.notify();
+                            },
+                        )),
+                    ),
+            )
+    }
+
     // ---- Schedules ------------------------------------------------------
 
     fn render_schedules(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1688,7 +1923,7 @@ impl Warren {
                     )
                     .child(sel_muted(
                         ("sched-cmd", ix),
-                        format!("$ {}", format::truncate(&s.command, 160)),
+                        format!("▶ {}", self.state.workflow_name(&s.workflow_id)),
                     ))
                     .child({
                         // Remove is two-step: the trash icon arms a confirmation
@@ -1829,8 +2064,7 @@ impl Warren {
         card()
             .child(section_title("New schedule"))
             .child(field("Name", &self.sched_name))
-            .child(field("Command", &self.sched_command))
-            .child(field("Agent flags", &self.sched_args))
+            .child(self.render_workflow_picker(cx))
             .child(self.render_cadence_picker(cx))
             .child(if every {
                 self.cadence_value_field("Run every", &self.sched_every, "minutes")
@@ -1847,19 +2081,23 @@ impl Warren {
                         button("sched-create", "Add", theme::ACCENT, theme::ON_ACCENT).on_click(
                             cx.listener(|this, _, _, cx| {
                                 let name = this.sched_name.read(cx).content();
-                                let command = this.sched_command.read(cx).content();
-                                let args = this.sched_args.read(cx).content();
+                                let workflow_id = this.state.schedule_workflow_id.clone();
                                 let cadence = this.state.schedule_cadence;
                                 let every = this.sched_every.read(cx).content();
                                 let daily = this.sched_daily.read(cx).content();
                                 let wake = this.state.schedule_wake;
-                                this.state
-                                    .add_schedule(name, command, args, cadence, every, daily, wake);
+                                this.state.add_schedule(
+                                    name,
+                                    workflow_id,
+                                    cadence,
+                                    every,
+                                    daily,
+                                    wake,
+                                );
                                 if !this.state.status_is_error {
                                     this.sched_name.update(cx, |i, cx| i.clear(cx));
-                                    this.sched_command.update(cx, |i, cx| i.clear(cx));
-                                    this.sched_args.update(cx, |i, cx| i.clear(cx));
                                     this.state.schedule_wake = false;
+                                    this.state.schedule_workflow_id = None;
                                 }
                                 cx.notify();
                             }),
@@ -1874,6 +2112,51 @@ impl Warren {
                         )),
                     ),
             )
+    }
+
+    /// Workflow chooser for the schedule form: one selectable pill per workflow.
+    fn render_workflow_picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let selected = self.state.schedule_workflow_id.clone();
+        let pills = self
+            .state
+            .workflows
+            .iter()
+            .enumerate()
+            .map(|(ix, w)| {
+                let active = selected.as_deref() == Some(w.id.as_str());
+                let pick = w.id.clone();
+                div()
+                    .id(("wf-pick", ix))
+                    .px_3()
+                    .py_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .text_sm()
+                    .bg(rgb(if active { theme::ACCENT } else { theme::PANEL }))
+                    .text_color(rgb(if active {
+                        theme::ON_ACCENT
+                    } else {
+                        theme::MUTED
+                    }))
+                    .when(!active, |s| s.hover(|s| s.bg(rgb(theme::PANEL_HOVER))))
+                    .child(w.name.clone())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.state.schedule_workflow_id = Some(pick.clone());
+                        cx.notify();
+                    }))
+            })
+            .collect::<Vec<_>>();
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(faint("Workflow"))
+            .children(if self.state.workflows.is_empty() {
+                Some(muted("No workflows yet — add one in the Workflows pane."))
+            } else {
+                None
+            })
+            .child(div().flex().flex_row().flex_wrap().gap_2().children(pills))
     }
 
     /// Segmented toggle for the schedule cadence (filled selected pill).
