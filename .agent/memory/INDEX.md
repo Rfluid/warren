@@ -2,7 +2,7 @@
 title: Memory index
 status: current
 version: 0.1.0
-last_updated: 2026-06-20
+last_updated: 2026-06-21
 last_verified: 2026-06-20
 source_refs: []
 owner: "@rfluid"
@@ -28,3 +28,4 @@ tags: [memory, index]
 ## Lessons
 - [`sqlite-sys-pin-stable-rust`](lessons/sqlite-sys-pin-stable-rust.md) — pin `libsqlite3-sys =0.35` / `rusqlite 0.37`; newer sys uses unstable `cfg_select!` and won't build on stable rustc.
 - [`gpui-from-cratesio`](lessons/gpui-from-cratesio.md) — use `gpui = "0.2.2"` from crates.io (self-contained, edition 2024), not a Zed git rev (huge clone + `[patch]` breakage).
+- [`git-text-state-migration-burden`](lessons/git-text-state-migration-burden.md) — durable state is git-text; a data-model change needs migration in BOTH `migrate_*` (working DB, rebuild table) AND `import_text` (read old JSON raw, convert); SQLite can't drop/NOT-NULL a column in place.
