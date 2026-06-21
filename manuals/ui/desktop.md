@@ -1,9 +1,9 @@
 ---
 title: "UI: the desktop app"
 status: current
-version: 0.1.0
-last_updated: 2026-06-19
-last_verified: 2026-06-19
+version: 0.2.0
+last_updated: 2026-06-21
+last_verified: 2026-06-21
 source_refs:
   - path: crates/warren-ui/src/app.rs
   - path: crates/warren-ui/src/app/state.rs
@@ -33,9 +33,9 @@ engine can't open, you get a clean error instead of a window-thread panic.
 
 ```
 ┌────────────┬───────────────────────────────────────────┐
-│ Workspaces │  [ Approvals | Tasks | Schedules | MCP     │
-│  • work    │    servers | Doctor | Sync & Health ]      │
-│  • personal│                                            │
+│ Workspaces │  [ Approvals | Tasks | Workflows |         │
+│  • work    │    Schedules | MCP servers | Doctor |      │
+│  • personal│    Sync & Health ]                         │
 │  + add…    │   (selected pane content)                  │
 ├────────────┴───────────────────────────────────────────┤
 │  status bar                                             │
@@ -45,7 +45,7 @@ engine can't open, you get a clean error instead of a window-thread panic.
 - **Workspace switcher (sidebar)** — pick the active workspace; switching
   switches everything. An **add form** registers a new workspace inline (same as
   `warren workspace add`).
-- **Tabbed main area** — five panes (below).
+- **Tabbed main area** — the panes (below).
 - **Status bar** — at-a-glance state.
 
 ## The panes
@@ -54,7 +54,8 @@ engine can't open, you get a clean error instead of a window-thread panic.
 |---|---|
 | **Approvals** | The gate. See each pending request, **edit the draft** inline, **approve** (fires / sends on the wire) or **reject**. Outward sends — including wrapped-MCP act tools (`mcp:<server>.<tool>`) — always appear here. |
 | **Tasks** | Browse tasks; set **state**; toggle **trust** (auto ↔ checkpoint); **delete** a task (red button, irreversible). Includes a collapsible **Talk to warren** box (reveal folder + copy interactive launch command, flow F6). |
-| **Schedules** | Add / remove schedules and **tick** the workspace to fire due ones. |
+| **Workflows** | Create / edit / delete **workflows** (named, reusable agent prompts) and **run** one on demand. Schedules reference these. |
+| **Schedules** | Add / remove schedules (each runs a workflow), pause/resume, **run now**, and **tick** the workspace to fire due ones. |
 | **MCP servers** | Register an upstream comms MCP (id + command + comma-separated gated tools), **remove** one; warren proxies it so reads observe within scope and act tools gate. Full args/env via the CLI. See [`../mcp-servers.md`](../mcp-servers.md). |
 | **Doctor** | **Run doctor**; one row per workspace check with a **Fix** button for deterministic problems and a **copyable agent prompt** (Zed-style select+copy) for the rest. See [`../doctor.md`](../doctor.md). |
 | **Sensors** | Legacy read-only view of enum-based sensor bindings (superseded by MCP servers). |

@@ -1,9 +1,9 @@
 ---
 title: "Guide: scheduling agent work"
 status: current
-version: 0.1.0
-last_updated: 2026-06-20
-last_verified: 2026-06-20
+version: 0.2.0
+last_updated: 2026-06-21
+last_verified: 2026-06-21
 source_refs:
   - path: crates/warren-core/src/scheduler.rs
   - path: crates/warren-core/src/runner.rs
@@ -18,14 +18,20 @@ tags: [manuals, guide, schedule]
 Goal: have Warren run recurring agent tasks in a workspace — nightly dependency
 updates, periodic issue triage — and understand how they actually fire.
 
-## Add a schedule
+## Workflows and schedules
 
-A schedule pairs a **command** (the prompt the agent receives) with a **spec**
-(when it's due).
+The unit of work is a **workflow**: a named, reusable agent prompt you can run
+any time (see [the workflow CLI](../cli/workflow.md)). A **schedule** pairs a
+workflow with a **spec** (when it's due) — it's a workflow plus a clock.
 
 ```bash
-warren schedule add work nightly-deps "run the dependency update" --daily-at 03:00
-warren schedule add work triage       "triage new issues"         --every-minutes 30
+# 1. create the workflow once
+warren workflow add work nightly-deps "run the dependency update"
+warren workflow add work triage       "triage new issues"
+
+# 2. schedule it (reference the workflow by id)
+warren schedule add work nightly-deps wf_01HX… --daily-at 03:00
+warren schedule add work triage       wf_02HX… --every-minutes 30
 ```
 
 - `--daily-at HH:MM` is **UTC**.
@@ -33,6 +39,7 @@ warren schedule add work triage       "triage new issues"         --every-minute
 - `--wake` wakes the machine from suspend so the run fires on time (see
   [Keep the machine on](#keep-the-machine-on)).
 - List / remove: `warren schedule list work`, `warren schedule remove work <id>`.
+- Run a workflow off-schedule any time: `warren workflow run work <id>`.
 
 ## How it fires — `tick`
 

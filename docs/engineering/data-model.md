@@ -1,9 +1,9 @@
 ---
 title: Warren — data model & persistence
 status: current
-version: 0.1.0
-last_updated: 2026-06-19
-last_verified: 2026-06-19
+version: 0.2.0
+last_updated: 2026-06-21
+last_verified: 2026-06-21
 source_refs:
   - path: crates/warren-types/src/lib.rs
   - path: crates/warren-core/src/store.rs
@@ -35,7 +35,10 @@ Each workspace is a folder with a git remote. The DB holds:
   always land here as **drafts** the human edits before approving. `actuator` is a
   string: built-ins (`git.commit`, `*.send`, …) **or** a wrapped MCP tool
   `mcp:<server>.<tool>` (see [`mcp-proxy.md`](mcp-proxy.md)).
-- **Schedules** — cron-like entries, next-run times.
+- **Workflows** (`Workflow`) — named, reusable agent prompts (`command` + agent
+  `args`); runnable on demand or referenced by a schedule.
+- **Schedules** (`Schedule`) — cron-like entries (next-run times) that run a
+  workflow by `workflow_id`.
 - **Workspace config** — registered **MCP servers** (`McpServer` + `WrapPolicy`),
   approval policy (secrets excluded).
 
@@ -76,13 +79,15 @@ and are referenced from config by `CredentialRef.name`.
 
 See `crates/warren-types/src/lib.rs`: `Workspace`, `CredentialRef`,
 `ApprovalPolicy`, `ApprovalRule`, `ApprovalDecision`, `ApprovalRequest`,
-`ApprovalState`, `Task`, `TaskState`, `Schedule`, `ScheduleSpec`, plus the
-`is_outward()` classifier that the approval engine uses to enforce the
+`ApprovalState`, `Task`, `TaskState`, `Workflow`, `Schedule`, `ScheduleSpec`,
+plus the `is_outward()` classifier that the approval engine uses to enforce the
 always-gate-outward invariant.
 
 The SQLite schema (per workspace) and the text serialization live in
-`crates/warren-core/src/store.rs`; tables are `tasks`, `approvals`, `schedules`,
-`config`, each exported to `state/<table>.json` on commit and rebuilt on pull.
+`crates/warren-core/src/store.rs`; tables are `tasks`, `approvals`, `workflows`,
+`schedules`, `cursors`, `config`, each exported to `state/<table>.json` on commit
+and rebuilt on pull. Opening a pre-workflows store migrates each legacy schedule
+(which carried an inline `command`) into a workflow + a `workflow_id` reference.
 
 ## MCP servers (the proxy gate)
 
