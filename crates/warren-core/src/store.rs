@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use warren_types::{
-    ApprovalRequest, ApprovalState, Schedule, ScheduleSpec, SensorCursor, SensorKind, Task,
+    ApprovalRequest, ApprovalState, Brief, Schedule, ScheduleSpec, SensorCursor, SensorKind, Task,
     TaskState, Workflow, WorkspaceId,
 };
 
@@ -27,6 +27,15 @@ CREATE TABLE IF NOT EXISTS tasks (
     auto        INTEGER NOT NULL DEFAULT 1,
     created_at  INTEGER NOT NULL,
     updated_at  INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS feed (
+    id          TEXT PRIMARY KEY,
+    title       TEXT NOT NULL,
+    body        TEXT NOT NULL,
+    source      TEXT NOT NULL,
+    tags        TEXT NOT NULL DEFAULT '[]',
+    read_at     INTEGER,
+    created_at  INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS approvals (
     id          TEXT PRIMARY KEY,
@@ -216,6 +225,84 @@ impl WorkspaceStore {
                 .query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get(0))?,
         };
         Ok(n)
+    }
+
+    // ---- feed (briefs) --------------------------------------------------
+
+    pub fn upsert_brief(&self, b: &Brief) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO feed (id,title,body,source,tags,read_at,created_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7)
+             ON CONFLICT(id) DO UPDATE SET
+               title=?2, body=?3, source=?4, tags=?5, read_at=?6",
+            params![
+                b.id,
+                b.title,
+                b.body,
+                b.source,
+                serde_json::to_string(&b.tags)?,
+                b.read_at,
+                b.created_at,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_brief(&self, id: &str) -> Result<bool> {
+        let n = self
+            .conn
+            .execute("DELETE FROM feed WHERE id=?1", params![id])?;
+        Ok(n > 0)
+    }
+
+    pub fn get_brief(&self, id: &str) -> Result<Option<Brief>> {
+        let ws = self.workspace.clone();
+        Ok(self
+            .conn
+            .query_row("SELECT * FROM feed WHERE id=?1", params![id], |r| {
+                row_to_brief(r, &ws)
+            })
+            .optional()?)
+    }
+
+    pub fn list_briefs(&self) -> Result<Vec<Brief>> {
+        let ws = self.workspace.clone();
+        let mut stmt = self
+            .conn
+            .prepare("SELECT * FROM feed ORDER BY created_at")?;
+        let rows = stmt.query_map([], |r| row_to_brief(r, &ws))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Paginated brief list, newest first, optionally unread-only.
+    /// `limit <= 0` means "no limit".
+    pub fn list_briefs_page(
+        &self,
+        unread_only: bool,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<Brief>> {
+        let ws = self.workspace.clone();
+        let lim = if limit <= 0 { -1 } else { limit };
+        let off = offset.max(0);
+        let sql = if unread_only {
+            "SELECT * FROM feed WHERE read_at IS NULL ORDER BY created_at DESC LIMIT ?1 OFFSET ?2"
+        } else {
+            "SELECT * FROM feed ORDER BY created_at DESC LIMIT ?1 OFFSET ?2"
+        };
+        let mut stmt = self.conn.prepare(sql)?;
+        let rows = stmt.query_map(params![lim, off], |r| row_to_brief(r, &ws))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Total brief count (all or unread-only), for pagination headers.
+    pub fn count_briefs(&self, unread_only: bool) -> Result<i64> {
+        let sql = if unread_only {
+            "SELECT COUNT(*) FROM feed WHERE read_at IS NULL"
+        } else {
+            "SELECT COUNT(*) FROM feed"
+        };
+        Ok(self.conn.query_row(sql, [], |r| r.get(0))?)
     }
 
     // ---- approvals ------------------------------------------------------
@@ -452,6 +539,7 @@ impl WorkspaceStore {
         let dir = Self::state_dir(&self.repo_path);
         std::fs::create_dir_all(&dir)?;
         write_json(&dir.join("tasks.json"), &self.list_tasks()?)?;
+        write_json(&dir.join("feed.json"), &self.list_briefs()?)?;
         write_json(&dir.join("approvals.json"), &self.list_approvals(false)?)?;
         write_json(&dir.join("workflows.json"), &self.list_workflows()?)?;
         write_json(&dir.join("schedules.json"), &self.list_schedules()?)?;
@@ -464,7 +552,7 @@ impl WorkspaceStore {
         let dir = Self::state_dir(&self.repo_path);
         let tx = self.conn.transaction()?;
         tx.execute_batch(
-            "DELETE FROM tasks; DELETE FROM approvals; DELETE FROM workflows; DELETE FROM schedules; DELETE FROM cursors;",
+            "DELETE FROM tasks; DELETE FROM feed; DELETE FROM approvals; DELETE FROM workflows; DELETE FROM schedules; DELETE FROM cursors;",
         )?;
         for t in read_json::<Task>(&dir.join("tasks.json"))? {
             tx.execute(
@@ -479,6 +567,21 @@ impl WorkspaceStore {
                     t.auto as i64,
                     t.created_at,
                     t.updated_at
+                ],
+            )?;
+        }
+        for b in read_json::<Brief>(&dir.join("feed.json"))? {
+            tx.execute(
+                "INSERT INTO feed (id,title,body,source,tags,read_at,created_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7)",
+                params![
+                    b.id,
+                    b.title,
+                    b.body,
+                    b.source,
+                    serde_json::to_string(&b.tags)?,
+                    b.read_at,
+                    b.created_at
                 ],
             )?;
         }
@@ -679,6 +782,20 @@ fn row_to_task(r: &rusqlite::Row, ws: &WorkspaceId) -> Task {
     }
 }
 
+fn row_to_brief(r: &rusqlite::Row, ws: &WorkspaceId) -> rusqlite::Result<Brief> {
+    Ok(Brief {
+        id: r.get("id")?,
+        workspace: ws.clone(),
+        title: r.get("title")?,
+        body: r.get("body")?,
+        source: r.get("source")?,
+        tags: serde_json::from_str(&r.get::<_, String>("tags").unwrap_or_else(|_| "[]".into()))
+            .unwrap_or_default(),
+        read_at: r.get("read_at")?,
+        created_at: r.get("created_at")?,
+    })
+}
+
 fn row_to_approval(r: &rusqlite::Row, ws: &WorkspaceId) -> rusqlite::Result<ApprovalRequest> {
     let payload_str: String = r.get("payload")?;
     Ok(ApprovalRequest {
@@ -768,6 +885,26 @@ fn parse_approval_state(s: &str) -> ApprovalState {
         "executed" => ApprovalState::Executed,
         "forbidden" => ApprovalState::Forbidden,
         _ => ApprovalState::Pending,
+    }
+}
+
+/// Convenience: stamp `now()` on a freshly-built brief (unread).
+pub fn new_brief(
+    workspace: &WorkspaceId,
+    title: impl Into<String>,
+    body: impl Into<String>,
+    source: impl Into<String>,
+    tags: Vec<String>,
+) -> Brief {
+    Brief {
+        id: crate::util::new_id("brief"),
+        workspace: workspace.clone(),
+        title: title.into(),
+        body: body.into(),
+        source: source.into(),
+        tags,
+        read_at: None,
+        created_at: now(),
     }
 }
 

@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use warren_core::Engine;
 use warren_types::{
-    Agent, AgentKind, ApprovalRequest, DoctorReport, McpServer, Schedule, ScheduleSpec,
+    Agent, AgentKind, ApprovalRequest, Brief, DoctorReport, McpServer, Schedule, ScheduleSpec,
     SensorBinding, SensorKind, Task, TaskState, Workflow, Workspace, WrapPolicy,
 };
 
@@ -24,6 +24,7 @@ use warren_types::{
 pub enum Pane {
     Approvals,
     Tasks,
+    Feed,
     Workflows,
     Schedules,
     Mcp,
@@ -34,9 +35,10 @@ pub enum Pane {
 }
 
 impl Pane {
-    pub const ALL: [Pane; 9] = [
+    pub const ALL: [Pane; 10] = [
         Pane::Approvals,
         Pane::Tasks,
+        Pane::Feed,
         Pane::Workflows,
         Pane::Schedules,
         Pane::Mcp,
@@ -49,6 +51,7 @@ impl Pane {
         match self {
             Pane::Approvals => "Approvals",
             Pane::Tasks => "Tasks",
+            Pane::Feed => "Feed",
             Pane::Workflows => "Workflows",
             Pane::Schedules => "Schedules",
             Pane::Mcp => "MCP servers",
@@ -101,6 +104,12 @@ pub struct AppState {
     /// Task ids whose detail is shown in full (default: truncated with a
     /// "…more" toggle). Keyed by id so the choice survives reloads.
     pub expanded_tasks: HashSet<String>,
+    /// Feed briefs for the selected workspace (newest first).
+    pub briefs: Vec<Brief>,
+    /// Brief ids whose body is shown in full (default: truncated + toggle).
+    pub expanded_briefs: HashSet<String>,
+    /// Brief id awaiting a remove confirmation (two-step trash button).
+    pub confirm_remove_brief: Option<String>,
     pub schedules: Vec<Schedule>,
     pub workflows: Vec<Workflow>,
     pub sensors: Vec<SensorBinding>,
@@ -181,6 +190,9 @@ impl AppState {
             show_all_approvals: false,
             tasks: Vec::new(),
             expanded_tasks: HashSet::new(),
+            briefs: Vec::new(),
+            expanded_briefs: HashSet::new(),
+            confirm_remove_brief: None,
             schedules: Vec::new(),
             workflows: Vec::new(),
             sensors: Vec::new(),
@@ -295,6 +307,7 @@ impl AppState {
         let Some(id) = self.selected.clone() else {
             self.approvals.clear();
             self.tasks.clear();
+            self.briefs.clear();
             self.schedules.clear();
             self.workflows.clear();
             self.sensors.clear();
@@ -306,6 +319,8 @@ impl AppState {
             .unwrap_or_default();
         self.tasks = self.engine.list_tasks(&id).unwrap_or_default();
         self.tasks.sort_by(|a, b| b.created_at.cmp(&a.created_at)); // newest first
+        self.briefs = self.engine.list_briefs(&id).unwrap_or_default();
+        self.briefs.sort_by(|a, b| b.created_at.cmp(&a.created_at)); // newest first
         self.schedules = self.engine.list_schedules(&id).unwrap_or_default();
         self.workflows = self.engine.list_workflows(&id).unwrap_or_default();
         self.sensors = self
@@ -461,6 +476,46 @@ impl AppState {
         self.act(move |eng| {
             eng.delete_task(&ws, &id)?;
             Ok(format!("Deleted task {id}"))
+        });
+    }
+
+    // ---- feed (read-only briefs) ---------------------------------------
+
+    /// Flip a brief's body between truncated and full. Pure view state.
+    pub fn toggle_brief_expanded(&mut self, id: String) {
+        if !self.expanded_briefs.remove(&id) {
+            self.expanded_briefs.insert(id);
+        }
+    }
+
+    /// Mark a brief read (`read=true`) or unread (`read=false`).
+    pub fn set_brief_read(&mut self, id: String, read: bool) {
+        let ws = match self.require_ws() {
+            Ok(w) => w,
+            Err(e) => return self.fail(e),
+        };
+        self.act(move |eng| {
+            let b = eng.set_brief_read(&ws, &id, read)?;
+            Ok(format!(
+                "Brief {} → {}",
+                b.id,
+                if b.read_at.is_some() {
+                    "read"
+                } else {
+                    "unread"
+                }
+            ))
+        });
+    }
+
+    pub fn delete_brief(&mut self, id: String) {
+        let ws = match self.require_ws() {
+            Ok(w) => w,
+            Err(e) => return self.fail(e),
+        };
+        self.act(move |eng| {
+            eng.delete_brief(&ws, &id)?;
+            Ok(format!("Deleted brief {id}"))
         });
     }
 

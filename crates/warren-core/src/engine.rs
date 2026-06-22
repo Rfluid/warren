@@ -8,8 +8,8 @@
 use std::path::{Path, PathBuf};
 
 use warren_types::{
-    DoctorReport, McpServer, Schedule, ScheduleSpec, SensorBinding, SensorKind, Task, TaskState,
-    Workflow, Workspace, WrapPolicy,
+    Brief, DoctorReport, McpServer, Schedule, ScheduleSpec, SensorBinding, SensorKind, Task,
+    TaskState, Workflow, Workspace, WrapPolicy,
 };
 
 use crate::approval::{self, Proposal, Proposed};
@@ -20,7 +20,7 @@ use crate::registry::Registry;
 use crate::runner::{self, RunResult};
 use crate::scheduler;
 use crate::sessions;
-use crate::store::{new_task, WorkspaceStore};
+use crate::store::{new_brief, new_task, WorkspaceStore};
 use crate::util::now;
 
 pub struct Engine {
@@ -186,6 +186,69 @@ impl Engine {
         t.updated_at = now();
         store.upsert_task(&t)?;
         Ok(t)
+    }
+
+    // ---- feed (read-only briefs) ---------------------------------------
+
+    /// Post a brief to the workspace feed. Internal work (no gate): a brief is
+    /// something for the human to *read*, never an outward send.
+    pub fn create_brief(
+        &self,
+        ws: &str,
+        title: &str,
+        body: &str,
+        source: &str,
+        tags: Vec<String>,
+    ) -> Result<Brief> {
+        let store = self.store(ws)?;
+        let b = new_brief(&ws.to_string(), title, body, source, tags);
+        store.upsert_brief(&b)?;
+        Ok(b)
+    }
+
+    pub fn list_briefs(&self, ws: &str) -> Result<Vec<Brief>> {
+        self.store(ws)?.list_briefs()
+    }
+
+    /// Paginated feed (newest first), optionally unread-only. Returns
+    /// `(page, total)`; `limit <= 0` means no limit.
+    pub fn list_briefs_page(
+        &self,
+        ws: &str,
+        unread_only: bool,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<Brief>, i64)> {
+        let store = self.store(ws)?;
+        Ok((
+            store.list_briefs_page(unread_only, limit, offset)?,
+            store.count_briefs(unread_only)?,
+        ))
+    }
+
+    pub fn get_brief(&self, ws: &str, id: &str) -> Result<Brief> {
+        self.store(ws)?
+            .get_brief(id)?
+            .ok_or_else(|| Error::BriefNotFound(id.to_string()))
+    }
+
+    /// Mark a brief read (`read=true`, stamps now) or unread (`read=false`).
+    pub fn set_brief_read(&self, ws: &str, id: &str, read: bool) -> Result<Brief> {
+        let store = self.store(ws)?;
+        let mut b = store
+            .get_brief(id)?
+            .ok_or_else(|| Error::BriefNotFound(id.to_string()))?;
+        b.read_at = read.then(now);
+        store.upsert_brief(&b)?;
+        Ok(b)
+    }
+
+    /// Permanently delete a brief. Errors if the id is unknown.
+    pub fn delete_brief(&self, ws: &str, id: &str) -> Result<()> {
+        if !self.store(ws)?.delete_brief(id)? {
+            return Err(Error::BriefNotFound(id.to_string()));
+        }
+        Ok(())
     }
 
     // ---- approval queue (F4) -------------------------------------------
@@ -662,6 +725,48 @@ mod tests {
         engine.commit("work", "test: snapshot").unwrap();
         assert!(repo.path().join("state").join("tasks.json").exists());
         assert!(repo.path().join("state").join("approvals.json").exists());
+    }
+
+    #[test]
+    fn feed_brief_roundtrips_read_and_delete() {
+        let home = tempdir().unwrap();
+        let repo = tempdir().unwrap();
+        std::env::set_var("WARREN_HOME", home.path());
+
+        let mut engine = Engine::open(home.path()).unwrap();
+        engine
+            .add_workspace("work", "Work", repo.path().to_str().unwrap(), None, None)
+            .unwrap();
+
+        // Post a brief — it lands unread, never touches the approval queue.
+        let b = engine
+            .create_brief(
+                "work",
+                "Sales dashboard recap",
+                "Revenue up 4% WoW; 2 deals stalled.",
+                "schedule:sch_x",
+                vec!["sales".into(), "daily".into()],
+            )
+            .unwrap();
+        assert!(b.read_at.is_none());
+        assert_eq!(engine.list_briefs("work").unwrap().len(), 1);
+        assert!(engine.list_approvals("work", false).unwrap().is_empty());
+
+        // Unread filter sees it; marking read removes it from the unread page.
+        let (unread, total) = engine.list_briefs_page("work", true, 50, 0).unwrap();
+        assert_eq!((unread.len(), total), (1, 1));
+        let read = engine.set_brief_read("work", &b.id, true).unwrap();
+        assert!(read.read_at.is_some());
+        assert_eq!(engine.list_briefs_page("work", true, 50, 0).unwrap().1, 0);
+
+        // Commit serializes the feed to git-tracked text.
+        engine.commit("work", "test: feed snapshot").unwrap();
+        assert!(repo.path().join("state").join("feed.json").exists());
+
+        // Delete removes it; a second delete errors (unknown id).
+        engine.delete_brief("work", &b.id).unwrap();
+        assert!(engine.list_briefs("work").unwrap().is_empty());
+        assert!(engine.delete_brief("work", &b.id).is_err());
     }
 
     #[test]

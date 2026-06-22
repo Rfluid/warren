@@ -16,6 +16,9 @@ pub enum Error {
     #[error("task not found: {0}")]
     TaskNotFound(String),
 
+    #[error("brief not found: {0}")]
+    BriefNotFound(String),
+
     #[error("schedule not found: {0}")]
     ScheduleNotFound(String),
 

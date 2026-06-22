@@ -47,6 +47,9 @@ enum Command {
     /// The task list.
     #[command(subcommand)]
     Task(TaskCmd),
+    /// The feed: read-only briefs (digests) the agent posts for you to read.
+    #[command(subcommand)]
+    Feed(FeedCmd),
     /// The approval queue (the safety gate).
     #[command(subcommand)]
     Queue(QueueCmd),
@@ -252,6 +255,47 @@ enum TaskCmd {
 }
 
 #[derive(Subcommand)]
+enum FeedCmd {
+    /// Post a brief (a read-only digest) to the feed.
+    Post {
+        workspace: String,
+        title: String,
+        /// Markdown body — the recap/analysis itself.
+        body: String,
+        #[arg(long, default_value = "human")]
+        source: String,
+        /// Tag (repeatable), e.g. --tag sales --tag daily.
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+    },
+    /// List feed briefs (newest first, paginated).
+    List {
+        workspace: String,
+        /// Only briefs you haven't read yet.
+        #[arg(long)]
+        unread: bool,
+        /// Max rows to return (0 = no limit).
+        #[arg(long, default_value_t = 50)]
+        limit: i64,
+        /// Rows to skip.
+        #[arg(long, default_value_t = 0)]
+        offset: i64,
+    },
+    /// Show one brief (full body).
+    Show { workspace: String, id: String },
+    /// Mark a brief read (default) or unread (--unread).
+    Read {
+        workspace: String,
+        id: String,
+        /// Mark it unread instead of read.
+        #[arg(long)]
+        unread: bool,
+    },
+    /// Permanently delete a brief.
+    Remove { workspace: String, id: String },
+}
+
+#[derive(Subcommand)]
 enum QueueCmd {
     /// List queued approvals (pending by default, newest first, paginated).
     List {
@@ -440,6 +484,7 @@ fn main() -> Result<()> {
         Command::Mcp(c) => mcp(&mut eng, c)?,
         Command::Doctor(c) => doctor(&eng, c)?,
         Command::Task(c) => task(&eng, c)?,
+        Command::Feed(c) => feed(&eng, c)?,
         Command::Queue(c) => queue(&eng, c)?,
         Command::Workflow(c) => workflow(&eng, c)?,
         Command::Schedule(c) => schedule(&eng, c)?,
@@ -1142,6 +1187,67 @@ fn task(eng: &Engine, c: TaskCmd) -> Result<()> {
         TaskCmd::Remove { workspace, id } => {
             eng.delete_task(&workspace, &id)?;
             println!("deleted task {id}");
+        }
+    }
+    Ok(())
+}
+
+fn feed(eng: &Engine, c: FeedCmd) -> Result<()> {
+    match c {
+        FeedCmd::Post {
+            workspace,
+            title,
+            body,
+            source,
+            tags,
+        } => {
+            let b = eng.create_brief(&workspace, &title, &body, &source, tags)?;
+            println!("posted brief {} — {}", b.id, b.title);
+        }
+        FeedCmd::List {
+            workspace,
+            unread,
+            limit,
+            offset,
+        } => {
+            let (briefs, total) = eng.list_briefs_page(&workspace, unread, limit, offset)?;
+            if briefs.is_empty() {
+                println!("no briefs");
+            }
+            for b in &briefs {
+                let mark = if b.read_at.is_some() { " " } else { "●" };
+                let tags = if b.tags.is_empty() {
+                    String::new()
+                } else {
+                    format!(" [{}]", b.tags.join(","))
+                };
+                println!("{mark} {:<14} {}{tags}", b.id, b.title);
+            }
+            print_page_footer(briefs.len(), total, offset);
+        }
+        FeedCmd::Show { workspace, id } => {
+            let b = eng.get_brief(&workspace, &id)?;
+            println!("{}", serde_json::to_string_pretty(&b)?);
+        }
+        FeedCmd::Read {
+            workspace,
+            id,
+            unread,
+        } => {
+            let b = eng.set_brief_read(&workspace, &id, !unread)?;
+            println!(
+                "brief {} → {}",
+                b.id,
+                if b.read_at.is_some() {
+                    "read"
+                } else {
+                    "unread"
+                }
+            );
+        }
+        FeedCmd::Remove { workspace, id } => {
+            eng.delete_brief(&workspace, &id)?;
+            println!("deleted brief {id}");
         }
     }
     Ok(())

@@ -903,6 +903,12 @@ impl Warren {
                 .filter(|a| a.state == ApprovalState::Pending)
                 .count(),
             Pane::Tasks => self.state.tasks.len(),
+            Pane::Feed => self
+                .state
+                .briefs
+                .iter()
+                .filter(|b| b.read_at.is_none())
+                .count(),
             Pane::Workflows => self.state.workflows.len(),
             Pane::Schedules => self.state.schedules.len(),
             Pane::Mcp => self.state.mcp_servers.len(),
@@ -938,6 +944,7 @@ impl Warren {
         match self.state.pane {
             Pane::Approvals => self.render_approvals(cx).into_any_element(),
             Pane::Tasks => self.render_tasks(cx).into_any_element(),
+            Pane::Feed => self.render_feed(cx).into_any_element(),
             Pane::Workflows => self.render_workflows(cx).into_any_element(),
             Pane::Schedules => self.render_schedules(cx).into_any_element(),
             Pane::Mcp => self.render_mcp(cx).into_any_element(),
@@ -1654,6 +1661,147 @@ impl Warren {
                         )),
                     ),
             )
+    }
+
+    // ---- Feed (read-only briefs) ---------------------------------------
+
+    fn render_feed(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows =
+            self.state
+                .briefs
+                .iter()
+                .enumerate()
+                .map(|(ix, b)| {
+                    let unread = b.read_at.is_none();
+
+                    // Head: unread dot, title, tags, age, id, expand chevron.
+                    let mut head: Vec<AnyElement> = Vec::new();
+                    if unread {
+                        head.push(chip("unread", theme::GATE).into_any_element());
+                    }
+                    head.push(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(sel(("brief-title", ix), b.title.clone()))
+                            .into_any_element(),
+                    );
+                    for (ti, tag) in b.tags.iter().enumerate() {
+                        head.push(
+                            sel_chip(("brief-tag", ix * 100 + ti), tag.clone(), theme::ACCENT)
+                                .into_any_element(),
+                        );
+                    }
+                    head.push(div().flex_1().into_any_element());
+                    head.push(faint(format::ago(b.created_at)).into_any_element());
+                    head.push(sel_faint(("brief-id", ix), b.id.clone()).into_any_element());
+
+                    // Body truncates by default; a chevron toggles full text.
+                    const BODY_LIMIT: usize = 240;
+                    let long = b.body.chars().count() > BODY_LIMIT;
+                    let expanded = self.state.expanded_briefs.contains(&b.id);
+                    if long {
+                        let id = b.id.clone();
+                        head.push(
+                            icon_plain(
+                                ("brief-expand", ix),
+                                if expanded {
+                                    "icons/chevron-up.svg"
+                                } else {
+                                    "icons/chevron-down.svg"
+                                },
+                                theme::MUTED,
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.state.toggle_brief_expanded(id.clone());
+                                cx.notify();
+                            }))
+                            .into_any_element(),
+                        );
+                    }
+                    let body_text = if long && !expanded {
+                        format::truncate(&b.body, BODY_LIMIT)
+                    } else {
+                        b.body.clone()
+                    };
+
+                    // Actions: mark read/unread toggle + two-step delete.
+                    let read_id = b.id.clone();
+                    let mut actions = div().flex().flex_row().items_center().gap_2().child(
+                        ghost(
+                            ("brief-read", ix),
+                            if unread { "Mark read" } else { "Mark unread" },
+                            theme::MUTED,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.state.set_brief_read(read_id.clone(), unread);
+                            cx.notify();
+                        })),
+                    );
+                    let armed = self.state.confirm_remove_brief.as_deref() == Some(b.id.as_str());
+                    let arm_id = b.id.clone();
+                    let cancel_id = b.id.clone();
+                    let rm_id = b.id.clone();
+                    if armed {
+                        actions = actions
+                            .child(faint("Remove?"))
+                            .child(
+                                icon_ghost(("brief-rm-ok", ix), "icons/check.svg", theme::DANGER)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.state.delete_brief(rm_id.clone());
+                                        this.state.confirm_remove_brief = None;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                icon_ghost(("brief-rm-no", ix), "icons/x.svg", theme::MUTED)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if this.state.confirm_remove_brief.as_deref()
+                                            == Some(cancel_id.as_str())
+                                        {
+                                            this.state.confirm_remove_brief = None;
+                                        }
+                                        cx.notify();
+                                    })),
+                            );
+                    } else {
+                        actions = actions.child(
+                            icon_ghost(("brief-rm", ix), "icons/trash.svg", theme::DANGER)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.state.confirm_remove_brief = Some(arm_id.clone());
+                                    cx.notify();
+                                })),
+                        );
+                    }
+
+                    card()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .children(head),
+                        )
+                        .child(sel_muted(("brief-body", ix), body_text))
+                        .child(actions)
+                })
+                .collect::<Vec<_>>();
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(section_title("Feed"))
+            .child(muted(
+                "Read-only briefs the agent posts for you — recaps, metrics summaries, digests. \
+                 Nothing here acts; it is just for you to read.",
+            ))
+            .children(if self.state.briefs.is_empty() {
+                Some(card().child(muted("No briefs yet.")))
+            } else {
+                None
+            })
+            .children(rows)
     }
 
     // ---- Workflows ------------------------------------------------------

@@ -69,6 +69,34 @@ pub fn list() -> Value {
             "properties": {"id": {"type": "string"}},
             "required": ["id"]
         })),
+        tool("feed_post", "Post a brief (a read-only digest) to the workspace feed: an analysis, metrics recap, or summary for the human to READ. Internal/auto — never gated, never an outward send. Gather the material via this workspace's MCP read tools first.", json!({
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "body": {"type": "string", "description": "Markdown body — the recap/analysis itself."},
+                "source": {"type": "string", "description": "Origin, e.g. 'schedule:sch_x' or 'agent'. Defaults to 'agent:mcp'."},
+                "tags": {"type": "array", "items": {"type": "string"}, "description": "Optional labels for filtering, e.g. [\"sales\",\"daily\"]."}
+            },
+            "required": ["title","body"]
+        })),
+        tool("feed_list", "List feed briefs, newest first. Read-only. Use to check what you already posted (dedup) before posting again.", json!({
+            "type": "object",
+            "properties": {
+                "unread_only": {"type": "boolean", "description": "Only briefs the human hasn't read yet (default false)."},
+                "limit": {"type": "integer", "description": "Max rows (default 50, 0 = no limit)."},
+                "offset": {"type": "integer", "description": "Rows to skip (default 0)."}
+            }
+        })),
+        tool("feed_get", "Get one feed brief by id.", json!({
+            "type": "object",
+            "properties": {"id": {"type": "string"}},
+            "required": ["id"]
+        })),
+        tool("feed_delete", "Permanently delete a feed brief by id. This is irreversible.", json!({
+            "type": "object",
+            "properties": {"id": {"type": "string"}},
+            "required": ["id"]
+        })),
         tool("queue_list", "List approval-queue requests, newest first. Read-only — the agent cannot approve or reject.", json!({
             "type": "object",
             "properties": {
@@ -240,6 +268,39 @@ pub fn call(eng: &Engine, ws: &str, name: &str, args: &Value) -> Result<String, 
         }
         "task_delete" => {
             eng.delete_task(ws, req_str(args, "id")?).map_err(map)?;
+            Ok("deleted".into())
+        }
+        "feed_post" => {
+            let title = req_str(args, "title")?;
+            let body = req_str(args, "body")?;
+            let source = opt_str(args, "source").unwrap_or("agent:mcp");
+            let tags = str_vec(args, "tags");
+            let b = eng
+                .create_brief(ws, title, body, source, tags)
+                .map_err(map)?;
+            Ok(to_text(&b))
+        }
+        "feed_list" => {
+            let unread_only = args
+                .get("unread_only")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let limit = i64_or(args, "limit", 50);
+            let offset = i64_or(args, "offset", 0);
+            let (briefs, total) = eng
+                .list_briefs_page(ws, unread_only, limit, offset)
+                .map_err(map)?;
+            Ok(
+                json!({"briefs": briefs, "total": total, "offset": offset, "limit": limit})
+                    .to_string(),
+            )
+        }
+        "feed_get" => {
+            let b = eng.get_brief(ws, req_str(args, "id")?).map_err(map)?;
+            Ok(to_text(&b))
+        }
+        "feed_delete" => {
+            eng.delete_brief(ws, req_str(args, "id")?).map_err(map)?;
             Ok("deleted".into())
         }
         "queue_list" => {
