@@ -6,6 +6,9 @@ Cargo.lock
 # Dev/demo sandbox created by justfile recipes
 /.dev/
 
+# Local runtime logs
+/logs/
+
 # cargo-packager output (desktop installers; built in CI / `just package`)
 dist-bundles/
 

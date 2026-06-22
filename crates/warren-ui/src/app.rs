@@ -131,11 +131,62 @@ fn spinner(id: impl Into<ElementId>, fg: u32) -> impl IntoElement {
 
 actions!(warren, [Quit]);
 
+/// Install a panic hook that appends the panic message + backtrace to
+/// `logs/ui-panic.log` (and still prints to stderr). GPUI runs the UI on the
+/// platform thread; an unhandled panic there tears the window down, so without
+/// this a crash leaves no trace. Chains the previous hook.
+fn install_panic_logger() {
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let bt = std::backtrace::Backtrace::force_capture();
+        let line = format!("\n=== warren-ui panic ===\n{info}\n{bt}\n");
+        let _ = std::fs::create_dir_all("logs");
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open("logs/ui-panic.log")
+        {
+            use std::io::Write;
+            let _ = f.write_all(line.as_bytes());
+        }
+        prev(info);
+    }));
+}
+
+/// Work around an upstream GPUI / `zed-xim` crash on accented input.
+///
+/// Over the X Input Method bridge (XIM — used by IBus/fcitx), a committed
+/// non-ASCII char arrives as a non-UTF-8 (Latin-1 / compound-text) byte and
+/// `zed-xim` panics decoding it as UTF-8
+/// (`compound_text_to_utf8(..).expect("Encoding Error")` at `client.rs:190`),
+/// which tears the whole window down — so typing e.g. `ç` "closes the app".
+/// Clearing `XMODIFIERS` makes GPUI skip the XIM bridge and fall back to its
+/// built-in xkb/`xkbcommon` compose handling, which decodes accents and dead
+/// keys correctly. Set `WARREN_KEEP_XIM=1` to keep XIM (e.g. for CJK input
+/// methods), accepting the upstream crash risk until GPUI is upgraded.
+#[cfg(target_os = "linux")]
+fn disable_broken_xim() {
+    if std::env::var_os("WARREN_KEEP_XIM").is_some() {
+        return;
+    }
+    // SAFETY: called at the very top of `run`, before any X11 init or extra
+    // threads are spawned, so there is no concurrent env access.
+    unsafe {
+        std::env::set_var("XMODIFIERS", "@im=none");
+    }
+}
+
 /// Launch the desktop app. Validates the engine opens first (clean error rather
 /// than a window-thread panic), then runs the GPUI event loop.
 pub fn run() -> anyhow::Result<()> {
+    // Must run before any X11/XIM initialization (i.e. before `Application`).
+    #[cfg(target_os = "linux")]
+    disable_broken_xim();
+
     // Surface engine-open errors here instead of inside the render thread.
     drop(warren_core::Engine::open_default()?);
+
+    install_panic_logger();
 
     Application::new().with_assets(Assets).run(|cx: &mut App| {
         register_keybindings(cx);
@@ -147,6 +198,12 @@ pub fn run() -> anyhow::Result<()> {
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                // Set the window's app id → WM_CLASS (X11) / app_id (Wayland).
+                // Must match the installed `.desktop` file basename (cargo-packager
+                // names it `<main-binary>.desktop`, i.e. `warren-ui.desktop`) so the
+                // desktop environment maps this running window back to that entry and
+                // shows Warren's icon in the taskbar instead of the generic X icon.
+                app_id: Some("warren-ui".into()),
                 ..Default::default()
             },
             |_, cx| cx.new(Warren::new),
