@@ -31,6 +31,10 @@ Each workspace is a folder with a git remote. The DB holds:
 
 - **Task list** (`Task`) — units of work and their state (`Open` / `InProgress`
   / `Done` / `Dropped`), whether born from a message, the human, or the agent.
+- **Feed** (`Brief`) — read-only digests the agent posts for the human to *read*
+  (metrics recaps, summaries); no action, never gated, only a read/unread flag
+  (`read_at`). The third agent-output class beside tasks and approvals — see
+  [`feed.md`](feed.md).
 - **Approval queue** (`ApprovalRequest`) — gated actuator calls; outward sends
   always land here as **drafts** the human edits before approving. `actuator` is a
   string: built-ins (`git.commit`, `*.send`, …) **or** a wrapped MCP tool
@@ -79,13 +83,14 @@ and are referenced from config by `CredentialRef.name`.
 
 See `crates/warren-types/src/lib.rs`: `Workspace`, `CredentialRef`,
 `ApprovalPolicy`, `ApprovalRule`, `ApprovalDecision`, `ApprovalRequest`,
-`ApprovalState`, `Task`, `TaskState`, `Workflow`, `Schedule`, `ScheduleSpec`,
-plus the `is_outward()` classifier that the approval engine uses to enforce the
-always-gate-outward invariant.
+`ApprovalState`, `Task`, `TaskState`, `Brief`, `Workflow`, `Schedule`,
+`ScheduleSpec`, plus the `is_outward()` classifier that the approval engine uses
+to enforce the always-gate-outward invariant.
 
 The SQLite schema (per workspace) and the text serialization live in
-`crates/warren-core/src/store.rs`; tables are `tasks`, `approvals`, `workflows`,
-`schedules`, `cursors`, `config`, each exported to `state/<table>.json` on commit
+`crates/warren-core/src/store.rs`; tables are `tasks`, `feed`, `approvals`,
+`workflows`, `schedules`, `cursors`, `config`, each exported to
+`state/<table>.json` on commit
 and rebuilt on pull. Opening a pre-workflows store migrates each legacy schedule
 (which carried an inline `command`) into a workflow + a `workflow_id` reference.
 

@@ -8,6 +8,7 @@ source_refs:
   - path: crates/warren-cli/src/main.rs
   - path: justfile
   - path: docs/engineering/mcp-proxy.md
+  - path: docs/engineering/feed.md
 owner: "@rfluid"
 tags: [manuals, index]
 ---
@@ -49,6 +50,7 @@ moment.
 | [cli/mcp-servers.md](cli/mcp-servers.md) | `warren mcp add\|wrap\|list\|remove` — register + wrap upstream MCPs (replaces `warren sensor`). |
 | [cli/sensor.md](cli/sensor.md) | _superseded_ → see `cli/mcp-servers.md`. Legacy `warren sensor add\|list`. |
 | [cli/task.md](cli/task.md) | `warren task add\|list\|show\|state\|trust` |
+| [cli/feed.md](cli/feed.md) | `warren feed post\|list\|show\|read\|remove` — read-only agent briefs (digests). |
 | [cli/queue.md](cli/queue.md) | `warren queue list\|show\|propose\|approve\|reject` |
 | [cli/workflow.md](cli/workflow.md) | `warren workflow add\|list\|update\|run\|remove` |
 | [cli/schedule.md](cli/schedule.md) | `warren schedule add\|list\|remove` (each runs a workflow) |

@@ -14,7 +14,7 @@ tags: [manuals, concepts]
 
 # Concepts
 
-The five ideas every other manual assumes. Full design lives in
+The core ideas every other manual assumes. Full design lives in
 [`docs/product/user-flows.md`](../docs/product/user-flows.md) and
 [`docs/engineering/architecture.md`](../docs/engineering/architecture.md).
 
@@ -44,6 +44,15 @@ a message, from you, or from the agent. Stored in SQLite, git-synced as text. A
 task is a durable **record**, not a job — creating one runs nothing, and state
 only advances when you or the agent move it. Full detail:
 [guides/task-lifecycle.md](guides/task-lifecycle.md).
+
+## Brief (the Feed)
+
+A read-only digest the agent posts for you to **read** — a metrics recap, a
+dashboard summary, a conversation digest. The third agent-output class: a Task is
+something to *do*, an Approval is something to *send*, a Brief is something to
+*read*. It carries no action and never touches the gate; its only state is read /
+unread. Stored in SQLite, git-synced as text. See [cli/feed.md](cli/feed.md) and
+[`docs/engineering/feed.md`](../docs/engineering/feed.md).
 
 ## Approval
 

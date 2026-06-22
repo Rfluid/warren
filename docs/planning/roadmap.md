@@ -2,14 +2,15 @@
 title: Warren — build roadmap
 status: current
 version: 0.1.0
-last_updated: 2026-06-19
-last_verified: 2026-06-19
+last_updated: 2026-06-21
+last_verified: 2026-06-21
 source_refs:
   - path: crates/warren-core/src/engine.rs
   - path: crates/warren-cli/src/main.rs
   - path: crates/warren-ui/src/app.rs
   - path: docs/engineering/mcp-proxy.md
   - path: docs/engineering/doctor.md
+  - path: docs/engineering/feed.md
 owner: "@rfluid"
 tags: [docs, roadmap]
 ---
@@ -63,6 +64,12 @@ Add `ApprovalRequest.feedback` + reject-with-feedback surfaced to the agent.
 `engine.doctor`/`doctor_fix`; checks + deterministic fixes + agent-prompt fixes; CLI
 `warren doctor`, MCP `doctor_check`/`doctor_fix`, UI Doctor tab + copy-block.
 → `doctor.md`. Thereafter every setup change adds a check (conventions invariant 7).
+
+## Step 10 — Feed (read-only agent briefs) (shipped 2026-06-21)
+`Brief` type + `feed` table (git-synced as text); a third agent-output class beside
+tasks and approvals — digests the agent posts for the human to *read*, never gated.
+CLI `warren feed post|list|show|read|remove`, MCP `feed_post`/`feed_list`/`feed_get`/
+`feed_delete`, UI Feed tab (unread badge, mark-read, two-step delete). → `feed.md`.
 
 ## Later
 Jira via MCP; richer `WrapPolicy` scope enforcement (Q3a); fine-grained per-conversation
