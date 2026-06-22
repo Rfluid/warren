@@ -236,6 +236,13 @@ struct Warren {
     task_title: Entity<TextInput>,
     task_detail: Entity<TextInput>,
 
+    // Live-filter search boxes (Approvals / Tasks / Feed / Workflows / Schedules).
+    appr_search: Entity<TextInput>,
+    task_search: Entity<TextInput>,
+    feed_search: Entity<TextInput>,
+    wf_search: Entity<TextInput>,
+    sched_search: Entity<TextInput>,
+
     // Add-workflow form + edit-workflow form.
     wf_name: Entity<TextInput>,
     wf_command: Entity<TextInput>,
@@ -271,6 +278,22 @@ impl Warren {
         let mk_multi = |cx: &mut Context<Self>, ph: &'static str, min: usize, max: usize| {
             cx.new(|cx| TextInput::multiline(cx, ph, min, max))
         };
+        // Search boxes filter live: each keystroke notifies the box, and these
+        // observers bubble that up so the root view re-renders the filtered list.
+        let appr_search = mk(cx, "search approvals…");
+        let task_search = mk(cx, "search tasks…");
+        let feed_search = mk(cx, "search briefs…");
+        let wf_search = mk(cx, "search workflows…");
+        let sched_search = mk(cx, "search schedules…");
+        for s in [
+            &appr_search,
+            &task_search,
+            &feed_search,
+            &wf_search,
+            &sched_search,
+        ] {
+            cx.observe(s, |_, _, cx| cx.notify()).detach();
+        }
         Warren {
             state: AppState::new().expect("open warren engine"),
             ws_id: mk(cx, "id (e.g. work)"),
@@ -284,6 +307,11 @@ impl Warren {
             edit_agent_command: mk(cx, "launch command"),
             task_title: mk(cx, "task title"),
             task_detail: mk_multi(cx, "detail (optional)", 3, 10),
+            appr_search,
+            task_search,
+            feed_search,
+            wf_search,
+            sched_search,
             wf_name: mk(cx, "name (e.g. nightly dep update)"),
             wf_command: mk_multi(cx, "prompt/command for the agent", 2, 8),
             wf_args: mk(cx, "extra agent flags (space-separated, optional)"),
@@ -406,6 +434,71 @@ fn sel_faint(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Div {
         .text_xs()
         .text_color(rgb(theme::FAINT))
         .child(sel(id, text))
+}
+
+/// Case-insensitive substring filter: does any of `fields` contain `query`?
+/// A blank query matches everything (so an empty search box shows the full list).
+fn matches_query(query: &str, fields: &[&str]) -> bool {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return true;
+    }
+    fields.iter().any(|f| f.to_lowercase().contains(&q))
+}
+
+/// A segmented status-filter row à la the Tasks pane: an "All" pill followed by
+/// one pill per `options` entry. `current` is the active state (None = All);
+/// clicking a pill calls `set` with the chosen filter. `id_prefix` namespaces
+/// the pill element ids. Shared by the Tasks and Approvals panes.
+fn status_filter_row<T: Copy + PartialEq + 'static>(
+    id_prefix: &'static str,
+    current: Option<T>,
+    options: &[(&'static str, T)],
+    set: impl Fn(&mut Warren, Option<T>, &mut Context<Warren>) + Clone + 'static,
+    cx: &mut Context<Warren>,
+) -> Div {
+    // "All" (None) first, then one entry per option (Some).
+    let mut entries: Vec<(&'static str, Option<T>)> = Vec::with_capacity(options.len() + 1);
+    entries.push(("All", None));
+    entries.extend(options.iter().map(|&(label, t)| (label, Some(t))));
+
+    let pills = entries
+        .into_iter()
+        .enumerate()
+        .map(|(ix, (label, value))| {
+            let active = current == value;
+            let set = set.clone();
+            div()
+                .id((id_prefix, ix))
+                .px_3()
+                .py_1()
+                .rounded_md()
+                .cursor_pointer()
+                .text_sm()
+                .bg(rgb(if active { theme::ACCENT } else { theme::PANEL }))
+                .text_color(rgb(if active {
+                    theme::ON_ACCENT
+                } else {
+                    theme::MUTED
+                }))
+                .when(!active, |s| s.hover(|s| s.bg(rgb(theme::PANEL_HOVER))))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    set(this, value, cx);
+                    cx.notify();
+                }))
+                .child(label)
+        })
+        .collect::<Vec<_>>();
+    div().flex().flex_row().flex_wrap().gap_2().children(pills)
+}
+
+/// A full-width search box (live-filters the pane it sits above).
+fn search_box(input: &Entity<TextInput>) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .child(div().flex_1().min_w_0().child(input.clone()))
 }
 
 /// A labelled form field wrapping one `TextInput` entity.
@@ -1235,174 +1328,187 @@ impl Warren {
 
     fn render_approvals(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let editing = self.state.editing_draft_id.clone();
-        let rows = self.state.approvals.iter().enumerate().map(|(ix, a)| {
-            let outward = is_outward(&a.actuator);
-            let pending = a.state == ApprovalState::Pending;
-            let is_editing = editing.as_deref() == Some(a.id.as_str());
+        let query = self.appr_search.read(cx).content();
+        let status_filter = self.state.approval_status_filter;
+        let rows = self
+            .state
+            .approvals
+            .iter()
+            .filter(|a| status_filter.is_none_or(|st| a.state == st))
+            .filter(|a| {
+                matches_query(
+                    &query,
+                    &[
+                        &a.actuator,
+                        a.reason.as_deref().unwrap_or(""),
+                        a.source.as_deref().unwrap_or(""),
+                        a.draft.as_deref().unwrap_or(""),
+                        &format::payload_summary(a),
+                        &a.id,
+                        &format!("{:?}", a.state),
+                    ],
+                )
+            })
+            .enumerate()
+            .map(|(ix, a)| {
+                let outward = is_outward(&a.actuator);
+                let pending = a.state == ApprovalState::Pending;
+                let is_editing = editing.as_deref() == Some(a.id.as_str());
 
-            let mut head: Vec<AnyElement> = vec![
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(sel(("appr-actuator", ix), a.actuator.clone()))
-                    .into_any_element(),
-                chip(format!("{:?}", a.state), approval_state_color(a.state)).into_any_element(),
-            ];
-            if outward {
-                head.push(chip("outward · always gated", theme::OUTWARD).into_any_element());
-            }
-            head.push(div().flex_1().into_any_element());
-            head.push(faint(format::ago(a.created_at)).into_any_element());
+                let mut head: Vec<AnyElement> = vec![
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(sel(("appr-actuator", ix), a.actuator.clone()))
+                        .into_any_element(),
+                    chip(format!("{:?}", a.state), approval_state_color(a.state))
+                        .into_any_element(),
+                ];
+                if outward {
+                    head.push(chip("outward · always gated", theme::OUTWARD).into_any_element());
+                }
+                head.push(div().flex_1().into_any_element());
+                head.push(faint(format::ago(a.created_at)).into_any_element());
 
-            let mut body: Vec<AnyElement> = Vec::new();
-            if let Some(reason) = &a.reason {
-                body.push(sel_muted(("appr-why", ix), format!("why: {reason}")).into_any_element());
-            }
-            if let Some(src) = &a.source {
-                body.push(sel_faint(("appr-from", ix), format!("from: {src}")).into_any_element());
-            }
-            let summary = format::payload_summary(a);
-            if !summary.is_empty() {
-                body.push(sel_muted(("appr-summary", ix), summary).into_any_element());
-            }
-
-            // Draft + actions.
-            let mut actions: Vec<AnyElement> = Vec::new();
-            if outward {
-                if is_editing {
-                    body.push(self.draft_editor.clone().into_any_element());
-                    let id = a.id.clone();
-                    actions.push(
-                        button(("send", ix), "Send", theme::OK, theme::ON_ACCENT)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let text = this.draft_editor.read(cx).content();
-                                this.state.approve(id.clone(), Some(text));
-                                cx.notify();
-                            }))
-                            .into_any_element(),
+                let mut body: Vec<AnyElement> = Vec::new();
+                if let Some(reason) = &a.reason {
+                    body.push(
+                        sel_muted(("appr-why", ix), format!("why: {reason}")).into_any_element(),
                     );
-                    actions.push(
-                        icon_ghost(("cancel-edit", ix), "icons/x.svg", theme::MUTED)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.state.cancel_edit_draft();
-                                cx.notify();
-                            }))
-                            .into_any_element(),
+                }
+                if let Some(src) = &a.source {
+                    body.push(
+                        sel_faint(("appr-from", ix), format!("from: {src}")).into_any_element(),
                     );
-                } else {
-                    if let Some(d) = &a.draft {
-                        body.push(
-                            div()
-                                .p_2()
-                                .rounded_md()
-                                .bg(rgb(theme::BG))
-                                .text_color(rgb(theme::TEXT))
-                                .child(sel(("draft-view", ix), d.clone()))
-                                .into_any_element(),
-                        );
-                    }
-                    if pending {
-                        let edit_id = a.id.clone();
+                }
+                let summary = format::payload_summary(a);
+                if !summary.is_empty() {
+                    body.push(sel_muted(("appr-summary", ix), summary).into_any_element());
+                }
+
+                // Draft + actions.
+                let mut actions: Vec<AnyElement> = Vec::new();
+                if outward {
+                    if is_editing {
+                        body.push(self.draft_editor.clone().into_any_element());
+                        let id = a.id.clone();
                         actions.push(
-                            icon_ghost(("edit", ix), "icons/pencil.svg", theme::ACCENT)
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    let draft = this
-                                        .state
-                                        .approvals
-                                        .iter()
-                                        .find(|x| x.id == edit_id)
-                                        .and_then(|x| x.draft.clone())
-                                        .unwrap_or_default();
-                                    this.state.begin_edit_draft(edit_id.clone());
-                                    this.draft_editor
-                                        .update(cx, |i, cx| i.set_content(draft, cx));
-                                    let h = this.draft_editor.read(cx).focus_handle(cx);
-                                    window.focus(&h);
+                            button(("send", ix), "Send", theme::OK, theme::ON_ACCENT)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let text = this.draft_editor.read(cx).content();
+                                    this.state.approve(id.clone(), Some(text));
                                     cx.notify();
                                 }))
                                 .into_any_element(),
                         );
+                        actions.push(
+                            icon_ghost(("cancel-edit", ix), "icons/x.svg", theme::MUTED)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.state.cancel_edit_draft();
+                                    cx.notify();
+                                }))
+                                .into_any_element(),
+                        );
+                    } else {
+                        if let Some(d) = &a.draft {
+                            body.push(
+                                div()
+                                    .p_2()
+                                    .rounded_md()
+                                    .bg(rgb(theme::BG))
+                                    .text_color(rgb(theme::TEXT))
+                                    .child(sel(("draft-view", ix), d.clone()))
+                                    .into_any_element(),
+                            );
+                        }
+                        if pending {
+                            let edit_id = a.id.clone();
+                            actions.push(
+                                icon_ghost(("edit", ix), "icons/pencil.svg", theme::ACCENT)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        let draft = this
+                                            .state
+                                            .approvals
+                                            .iter()
+                                            .find(|x| x.id == edit_id)
+                                            .and_then(|x| x.draft.clone())
+                                            .unwrap_or_default();
+                                        this.state.begin_edit_draft(edit_id.clone());
+                                        this.draft_editor
+                                            .update(cx, |i, cx| i.set_content(draft, cx));
+                                        let h = this.draft_editor.read(cx).focus_handle(cx);
+                                        window.focus(&h);
+                                        cx.notify();
+                                    }))
+                                    .into_any_element(),
+                            );
+                        }
                     }
                 }
-            }
-            if pending && !is_editing {
-                let approve_id = a.id.clone();
-                actions.push(
-                    icon_button(
-                        ("approve", ix),
-                        "icons/check.svg",
-                        theme::OK,
-                        theme::ON_ACCENT,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.state.approve(approve_id.clone(), None);
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-                );
-                let reject_id = a.id.clone();
-                actions.push(
-                    icon_button(
-                        ("reject", ix),
-                        "icons/x.svg",
-                        theme::DANGER,
-                        theme::ON_ACCENT,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.state.reject(reject_id.clone());
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-                );
-            }
+                if pending && !is_editing {
+                    let approve_id = a.id.clone();
+                    actions.push(
+                        icon_button(
+                            ("approve", ix),
+                            "icons/check.svg",
+                            theme::OK,
+                            theme::ON_ACCENT,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.state.approve(approve_id.clone(), None);
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                    );
+                    let reject_id = a.id.clone();
+                    actions.push(
+                        icon_button(
+                            ("reject", ix),
+                            "icons/x.svg",
+                            theme::DANGER,
+                            theme::ON_ACCENT,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.state.reject(reject_id.clone());
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                    );
+                }
 
-            card()
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .children(head),
-                )
-                .children(body)
-                .children(if actions.is_empty() {
-                    None
-                } else {
-                    Some(div().flex().flex_row().gap_2().mt_1().children(actions))
-                })
-        });
-
-        let toggle_label = if self.state.show_all_approvals {
-            "Show pending only"
-        } else {
-            "Show all"
-        };
+                card()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .children(head),
+                    )
+                    .children(body)
+                    .children(if actions.is_empty() {
+                        None
+                    } else {
+                        Some(div().flex().flex_row().gap_2().mt_1().children(actions))
+                    })
+            })
+            .collect::<Vec<_>>();
 
         div()
             .flex()
             .flex_col()
             .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .child(section_title("Approval queue — the safety gate"))
-                    .child(
-                        ghost("appr-toggle", toggle_label, theme::MUTED).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.state.toggle_show_all_approvals();
-                                cx.notify();
-                            },
-                        )),
-                    ),
-            )
+            .child(section_title("Approval queue — the safety gate"))
             .child(muted(
                 "Outward sends (*.send) always require your approval and can never be silent.",
             ))
-            .children(if self.state.approvals.is_empty() {
-                Some(card().child(muted("Queue empty — nothing waiting on you.")))
+            .child(search_box(&self.appr_search))
+            .child(self.render_approval_status_filter(cx))
+            .children(if rows.is_empty() {
+                Some(card().child(muted(if self.state.approvals.is_empty() {
+                    "Queue empty — nothing waiting on you."
+                } else {
+                    "No approvals match the filter."
+                })))
             } else {
                 None
             })
@@ -1412,10 +1518,14 @@ impl Warren {
     // ---- Tasks ----------------------------------------------------------
 
     fn render_tasks(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let query = self.task_search.read(cx).content();
+        let status_filter = self.state.task_status_filter;
         let rows = self
             .state
             .tasks
             .iter()
+            .filter(|t| status_filter.is_none_or(|st| t.state == st))
+            .filter(|t| matches_query(&query, &[&t.title, &t.detail, &t.id]))
             .enumerate()
             .map(|(ix, t)| {
                 let trust_color = if t.auto { theme::MUTED } else { theme::GATE };
@@ -1570,12 +1680,51 @@ impl Warren {
                 None
             })
             .child(self.render_agent_box(cx))
-            .children(if self.state.tasks.is_empty() {
-                Some(card().child(muted("No tasks yet.")))
+            .child(search_box(&self.task_search))
+            .child(self.render_task_status_filter(cx))
+            .children(if rows.is_empty() {
+                Some(card().child(muted(if self.state.tasks.is_empty() {
+                    "No tasks yet."
+                } else {
+                    "No tasks match the current filter."
+                })))
             } else {
                 None
             })
             .children(rows)
+    }
+
+    /// Status-filter pills for the Tasks pane (All + one per task state).
+    fn render_task_status_filter(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        status_filter_row(
+            "task-filter",
+            self.state.task_status_filter,
+            &[
+                ("Open", TaskState::Open),
+                ("Doing", TaskState::InProgress),
+                ("Done", TaskState::Done),
+                ("Dropped", TaskState::Dropped),
+            ],
+            |this, st, _| this.state.task_status_filter = st,
+            cx,
+        )
+    }
+
+    /// Status-filter pills for the Approvals pane (All + one per approval state).
+    fn render_approval_status_filter(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        status_filter_row(
+            "appr-filter",
+            self.state.approval_status_filter,
+            &[
+                ("Pending", ApprovalState::Pending),
+                ("Approved", ApprovalState::Approved),
+                ("Executed", ApprovalState::Executed),
+                ("Rejected", ApprovalState::Rejected),
+                ("Forbidden", ApprovalState::Forbidden),
+            ],
+            |this, st, _| this.state.approval_status_filter = st,
+            cx,
+        )
     }
 
     fn render_task_form(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1646,7 +1795,7 @@ impl Warren {
 
     fn render_agent_box(&self, cx: &mut Context<Self>) -> Div {
         let open = self.state.agent_box_open;
-        // Clickable header — toggles the expanded body. Always shown.
+        // Clickable header toggles the expanded body. Always shown.
         let header = div()
             .id("agent-box-toggle")
             .flex()
@@ -1723,10 +1872,12 @@ impl Warren {
     // ---- Feed (read-only briefs) ---------------------------------------
 
     fn render_feed(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let query = self.feed_search.read(cx).content();
         let rows =
             self.state
                 .briefs
                 .iter()
+                .filter(|b| matches_query(&query, &[&b.title, &b.body, &b.tags.join(" "), &b.id]))
                 .enumerate()
                 .map(|(ix, b)| {
                     let unread = b.read_at.is_none();
@@ -1853,8 +2004,13 @@ impl Warren {
                 "Read-only briefs the agent posts for you — recaps, metrics summaries, digests. \
                  Nothing here acts; it is just for you to read.",
             ))
-            .children(if self.state.briefs.is_empty() {
-                Some(card().child(muted("No briefs yet.")))
+            .child(search_box(&self.feed_search))
+            .children(if rows.is_empty() {
+                Some(card().child(muted(if self.state.briefs.is_empty() {
+                    "No briefs yet."
+                } else {
+                    "No briefs match the search."
+                })))
             } else {
                 None
             })
@@ -1864,10 +2020,12 @@ impl Warren {
     // ---- Workflows ------------------------------------------------------
 
     fn render_workflows(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let query = self.wf_search.read(cx).content();
         let rows = self
             .state
             .workflows
             .iter()
+            .filter(|w| matches_query(&query, &[&w.name, &w.command, &w.args.join(" "), &w.id]))
             .enumerate()
             .map(|(ix, w)| {
                 // Editing this one? Swap the row for the inline edit form.
@@ -2002,8 +2160,13 @@ impl Warren {
             } else {
                 None
             })
-            .children(if self.state.workflows.is_empty() {
-                Some(card().child(muted("No workflows.")))
+            .child(search_box(&self.wf_search))
+            .children(if rows.is_empty() {
+                Some(card().child(muted(if self.state.workflows.is_empty() {
+                    "No workflows."
+                } else {
+                    "No workflows match the search."
+                })))
             } else {
                 None
             })
@@ -2087,10 +2250,16 @@ impl Warren {
     // ---- Schedules ------------------------------------------------------
 
     fn render_schedules(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let query = self.sched_search.read(cx).content();
         let rows = self
             .state
             .schedules
             .iter()
+            .filter(|s| {
+                let wf = self.state.workflow_name(&s.workflow_id);
+                let spec = format::spec_label(&s.spec);
+                matches_query(&query, &[&s.name, &wf, &s.id, &spec])
+            })
             .enumerate()
             .map(|(ix, s)| {
                 let id = s.id.clone();
@@ -2256,8 +2425,13 @@ impl Warren {
             } else {
                 None
             })
-            .children(if self.state.schedules.is_empty() {
-                Some(card().child(muted("No schedules.")))
+            .child(search_box(&self.sched_search))
+            .children(if rows.is_empty() {
+                Some(card().child(muted(if self.state.schedules.is_empty() {
+                    "No schedules."
+                } else {
+                    "No schedules match the search."
+                })))
             } else {
                 None
             })

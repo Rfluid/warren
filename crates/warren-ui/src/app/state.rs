@@ -15,8 +15,8 @@ use std::collections::{BTreeMap, HashSet};
 
 use warren_core::Engine;
 use warren_types::{
-    Agent, AgentKind, ApprovalRequest, Brief, DoctorReport, McpServer, Schedule, ScheduleSpec,
-    SensorBinding, SensorKind, Task, TaskState, Workflow, Workspace, WrapPolicy,
+    Agent, AgentKind, ApprovalRequest, ApprovalState, Brief, DoctorReport, McpServer, Schedule,
+    ScheduleSpec, SensorBinding, SensorKind, Task, TaskState, Workflow, Workspace, WrapPolicy,
 };
 
 /// Which main pane is showing.
@@ -99,11 +99,15 @@ pub struct AppState {
 
     // Snapshot of the selected workspace (reloaded on every action).
     pub approvals: Vec<ApprovalRequest>,
-    pub show_all_approvals: bool,
+    /// Status filter for the Approvals pane (None = every state). Defaults to
+    /// Pending so the queue opens on what is waiting on you.
+    pub approval_status_filter: Option<ApprovalState>,
     pub tasks: Vec<Task>,
     /// Task ids whose detail is shown in full (default: truncated with a
     /// "…more" toggle). Keyed by id so the choice survives reloads.
     pub expanded_tasks: HashSet<String>,
+    /// Status filter for the Tasks pane (None = show every state).
+    pub task_status_filter: Option<TaskState>,
     /// Feed briefs for the selected workspace (newest first).
     pub briefs: Vec<Brief>,
     /// Brief ids whose body is shown in full (default: truncated + toggle).
@@ -141,7 +145,7 @@ pub struct AppState {
     pub sensor_kind: SensorKind,
     /// Whether the add-MCP-server form is open.
     pub mcp_form_open: bool,
-    /// Whether the "Talk to warren" box is expanded (collapsed → header only).
+    /// Whether the "Talk to warren" box is expanded (collapsed -> header only).
     pub agent_box_open: bool,
     /// Approval whose draft is currently open in the shared editor, if any.
     pub editing_draft_id: Option<String>,
@@ -187,9 +191,10 @@ impl AppState {
             agent_form_open: false,
             agent_form_kind: AgentKind::ClaudeCode,
             approvals: Vec::new(),
-            show_all_approvals: false,
+            approval_status_filter: Some(ApprovalState::Pending),
             tasks: Vec::new(),
             expanded_tasks: HashSet::new(),
+            task_status_filter: None,
             briefs: Vec::new(),
             expanded_briefs: HashSet::new(),
             confirm_remove_brief: None,
@@ -313,10 +318,8 @@ impl AppState {
             self.sensors.clear();
             return;
         };
-        self.approvals = self
-            .engine
-            .list_approvals(&id, !self.show_all_approvals)
-            .unwrap_or_default();
+        // Load every approval; the pane filters by state client-side.
+        self.approvals = self.engine.list_approvals(&id, false).unwrap_or_default();
         self.tasks = self.engine.list_tasks(&id).unwrap_or_default();
         self.tasks.sort_by(|a, b| b.created_at.cmp(&a.created_at)); // newest first
         self.briefs = self.engine.list_briefs(&id).unwrap_or_default();
@@ -370,11 +373,6 @@ impl AppState {
     }
 
     // ---- approvals (F4) -------------------------------------------------
-
-    pub fn toggle_show_all_approvals(&mut self) {
-        self.show_all_approvals = !self.show_all_approvals;
-        self.reload();
-    }
 
     /// Begin editing an approval's draft (loads into the shared editor).
     pub fn begin_edit_draft(&mut self, id: String) {
@@ -909,20 +907,16 @@ impl AppState {
         }
     }
 
-    /// Run an ad-hoc agent prompt (F6) — the agent box on the Tasks pane.
     /// Resolve the selected workspace's folder + interactive launch command.
-    /// The command is the agent's launch snippet with NO `-p` flag, so running
-    /// it in a terminal at the folder gives a full interactive session (the
-    /// `.agent/` contract loads from cwd). Headless one-shot runs live in the
-    /// CLI (`warren run`) and the scheduler, not here.
+    /// The command is the agent's launch snippet with no `-p` flag, so running
+    /// it in a terminal at the folder gives a full interactive session.
     pub fn workspace_launch(&self) -> Option<(String, String)> {
         let w = self.current()?;
         let command = self.engine.registry().agent_command(w);
         Some((w.repo_path.clone(), command))
     }
 
-    /// Open the selected workspace folder in the OS file manager. Non-blocking:
-    /// we spawn the opener and return immediately (no wait on the GUI it opens).
+    /// Open the selected workspace folder in the OS file manager.
     pub fn reveal_workspace(&mut self) {
         let path = match self.current() {
             Some(w) => w.repo_path.clone(),
