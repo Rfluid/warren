@@ -3,7 +3,7 @@ title: Memory index
 status: current
 version: 0.1.0
 last_updated: 2026-06-21
-last_verified: 2026-06-20
+last_verified: 2026-06-21
 source_refs: []
 owner: "@rfluid"
 tags: [memory, index]
@@ -14,6 +14,7 @@ tags: [memory, index]
 ## Facts
 - [`warren-product-model`](facts/warren-product-model.md) — pinned product model: two-class trust, Task list, SQLite-durable-git-synced-as-text, agent-agnostic, cloud-split structural.
 - [`systemd-rtc-wake-needs-root`](facts/systemd-rtc-wake-needs-root.md) — `WakeSystem=true` needs a root system timer (user timers can't wake); RTC wakes from suspend only, never power-off; logged-out ticks = `loginctl enable-linger`.
+- [`feed-brief-third-output-class`](facts/feed-brief-third-output-class.md) — agent output is exactly 3 classes: Task (do) / Approval (send, always-gate) / Brief (read, the Feed, never-gated); classify any new capability before building, mirror Task plumbing 1:1.
 
 ## Patterns
 - [`architecture-invariants`](patterns/architecture-invariants.md) — the non-negotiable invariants (sensors never act, two-class approval gate, SQLite-durable-git-synced, no secrets in git, workspace isolation; + comms-only-via-proxy, setup-change-adds-doctor-check — conventions 6/7).
