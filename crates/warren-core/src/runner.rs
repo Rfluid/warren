@@ -7,19 +7,22 @@
 //! needs no shell escaping. `WARREN_AGENT_CMD` overrides the command entirely
 //! (escape hatch for testing).
 //!
-//! ## Two launch modes
+//! ## Launch modes
 //!
-//! - [`run_agent`] — **headless** (`-p`). Runs to completion, captures
+//! - [`run_agent`] — **headless** (`-p`/`exec`). Runs to completion, captures
 //!   stdout/stderr, returns success. Used for ad-hoc `warren run`. Headless
-//!   sessions are *not* shown in `claude --resume` (Claude excludes `-p` runs
-//!   from the picker), though they're resumable by exact id.
-//! - [`spawn_detached`] — **interactive + detached**, via `tmux`. The prompt is
-//!   the positional argument (no `-p`), so Claude records a normal interactive
-//!   session that *does* appear in `claude --resume`. tmux supplies the PTY the
-//!   TUI needs and keeps the session alive after `warren tick` exits — this is
-//!   the "fire and forget" path used by schedules. Manage the live processes
-//!   with [`crate::sessions`] (list / kill / kill-idle / kill-all); killing one
-//!   leaves the Claude Code transcript intact.
+//!   Claude sessions are *not* shown in `claude --resume` (Claude excludes `-p`
+//!   runs from the picker), though they're resumable by exact id.
+//! - [`spawn_detached`] — fire-and-forget, used by workflows + schedules. The
+//!   shape depends on the agent ([`warren_types::Agent::is_interactive`]):
+//!   - **interactive** agents (Claude Code, Codex, an interactive Custom) launch
+//!     in a `tmux` session with the prompt as the positional argument (no `-p`),
+//!     so Claude records a normal interactive session that *does* appear in
+//!     `claude --resume`. tmux supplies the PTY the TUI needs and keeps the
+//!     session alive after `warren tick` exits. Manage the live processes with
+//!     [`crate::sessions`] (list / kill / kill-idle / kill-all).
+//!   - **headless** Custom agents spawn detached in the background (no PTY, no
+//!     tmux); their output is appended to a run log under `.agent/audit/runs/`.
 //!
 //! ## Session identity (Claude Code only)
 //!
@@ -34,10 +37,10 @@
 //! Claude-specific, so other [`AgentKind`]s run unchanged.
 
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use uuid::Uuid;
-use warren_types::{AgentKind, Workspace};
+use warren_types::{Agent, PromptDelivery, Workspace};
 
 use crate::error::{Error, Result};
 use crate::sessions;
@@ -101,6 +104,56 @@ fn extra_clause(extra_args: &[String]) -> String {
     format!(" {joined}")
 }
 
+/// Assemble the shell line that launches `command` for `agent`, delivering the
+/// prompt per the agent's convention. The prompt + session id/name ride in env
+/// vars (`$WARREN_PROMPT`, …) so no user text is ever shell-escaped here.
+///
+/// `headless` selects the headless convention (Claude's `-p`, Codex's `exec`)
+/// over the interactive one (positional). `has_session` adds the Claude-specific
+/// `--session-id`/`--name` flags.
+fn build_line(
+    command: &str,
+    agent: &Agent,
+    headless: bool,
+    has_session: bool,
+    extra_args: &[String],
+) -> String {
+    let extra = extra_clause(extra_args);
+    let sub = if headless {
+        agent
+            .headless_subcommand()
+            .map(|s| format!(" {s}"))
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let session = if has_session {
+        " --session-id \"$WARREN_SESSION_ID\" --name \"$WARREN_SESSION_NAME\"".to_string()
+    } else {
+        String::new()
+    };
+    let head = format!("{command}{extra}{sub}{session}");
+    match agent.prompt_delivery(headless) {
+        PromptDelivery::Positional => format!("{head} \"$WARREN_PROMPT\""),
+        PromptDelivery::Flag(flag) => format!("{head} {flag} \"$WARREN_PROMPT\""),
+        PromptDelivery::Stdin => format!("printf '%s' \"$WARREN_PROMPT\" | {head}"),
+        PromptDelivery::EnvOnly => head,
+    }
+}
+
+/// Mint a session id for this agent if its backend wants one (Claude Code).
+fn mint_session(agent: &Agent) -> Option<String> {
+    agent
+        .kind
+        .mints_session()
+        .then(|| Uuid::new_v4().to_string())
+}
+
+/// The launch command for `agent`, honoring the `WARREN_AGENT_CMD` test override.
+fn resolve_command(agent: &Agent) -> String {
+    std::env::var("WARREN_AGENT_CMD").unwrap_or_else(|_| agent.command.clone())
+}
+
 /// Append a run entry to the workspace audit trail (F9). Filenames include the
 /// session id so several schedules firing in the same second don't collide.
 fn write_audit(
@@ -135,38 +188,24 @@ fn write_audit(
     Ok(())
 }
 
-/// Run the workspace agent **headless** (`-p`) with `prompt`, capturing its
-/// output. `command` is the agent's launch command (a shell snippet).
-/// `extra_args` are caller-supplied CLI flags (e.g. a schedule's
+/// Run `agent` **headless** with `prompt`, capturing its output. `extra_args`
+/// are caller-supplied CLI flags (e.g. a workflow's
 /// `--dangerously-skip-permissions`) inserted right after the command and before
-/// warren's own flags. For Claude Code we invoke
-/// `<command> <args> --session-id <uuid> --name <session_name> -p "$WARREN_PROMPT"`.
-/// `session_name` labels the session for the run audit.
+/// warren's own flags. `session_name` labels the session for the run audit.
 pub fn run_agent(
     ws: &Workspace,
-    command: &str,
-    kind: AgentKind,
+    agent: &Agent,
     session_name: &str,
     prompt: &str,
     extra_args: &[String],
 ) -> Result<RunResult> {
     let repo = Path::new(&ws.repo_path);
-    let command = std::env::var("WARREN_AGENT_CMD").unwrap_or_else(|_| command.to_string());
+    let command = resolve_command(agent);
 
     // Mint a session id for Claude Code so the run is addressable/resumable. The
     // id + name ride in the env so no user text is ever shell-escaped.
-    let session_id = match kind {
-        AgentKind::ClaudeCode => Some(Uuid::new_v4().to_string()),
-    };
-    let extra = extra_clause(extra_args);
-    let line = if session_id.is_some() {
-        format!(
-            "{command}{extra} --session-id \"$WARREN_SESSION_ID\" \
-             --name \"$WARREN_SESSION_NAME\" -p \"$WARREN_PROMPT\""
-        )
-    } else {
-        format!("{command}{extra} -p \"$WARREN_PROMPT\"")
-    };
+    let session_id = mint_session(agent);
+    let line = build_line(&command, agent, true, session_id.is_some(), extra_args);
 
     let mut cmd = Command::new("sh");
     cmd.arg("-c")
@@ -194,43 +233,40 @@ pub fn run_agent(
     Ok(result)
 }
 
-/// Launch the workspace agent **interactively and detached**, in a `tmux`
-/// session, and return immediately ("fire and forget"). Unlike [`run_agent`],
-/// the session starts *without* `-p` and with the prompt as the positional
-/// argument, so Claude Code records a normal interactive session that shows up
-/// in `claude --resume`. tmux supplies the PTY the TUI needs and keeps the
-/// session alive after the caller exits — resume it later with `claude -r <uuid>`
-/// or watch it live with `tmux attach -t <name>`.
-///
-/// The interactive session does not exit on its own; manage the live processes
-/// with [`crate::sessions`]. Killing a session leaves the transcript intact.
+/// Launch `agent` **detached** ("fire and forget"), returning immediately. The
+/// shape depends on the agent: interactive agents run in a `tmux` session (PTY,
+/// resumable, picker-visible); headless Custom agents spawn in the background
+/// with output appended to a run log. Used by workflows + schedules.
 pub fn spawn_detached(
     ws: &Workspace,
-    command: &str,
-    kind: AgentKind,
+    agent: &Agent,
+    session_name: &str,
+    prompt: &str,
+    extra_args: &[String],
+) -> Result<RunResult> {
+    if agent.is_interactive() {
+        spawn_tmux(ws, agent, session_name, prompt, extra_args)
+    } else {
+        spawn_background(ws, agent, session_name, prompt, extra_args)
+    }
+}
+
+/// Interactive detached launch via `tmux` (PTY-backed, resumable).
+fn spawn_tmux(
+    ws: &Workspace,
+    agent: &Agent,
     session_name: &str,
     prompt: &str,
     extra_args: &[String],
 ) -> Result<RunResult> {
     let repo = Path::new(&ws.repo_path);
-    let command = std::env::var("WARREN_AGENT_CMD").unwrap_or_else(|_| command.to_string());
+    let command = resolve_command(agent);
+    let session_id = mint_session(agent);
 
-    let session_id = match kind {
-        AgentKind::ClaudeCode => Some(Uuid::new_v4().to_string()),
-    };
-    let extra = extra_clause(extra_args);
-
-    // Interactive launch: prompt is the positional arg (no `-p`) so the run is
-    // picker-visible. Session id/name/prompt ride in the environment (tmux `-e`
-    // injects them into the new session) so no user text is shell-escaped.
-    let inner = if session_id.is_some() {
-        format!(
-            "{command}{extra} --session-id \"$WARREN_SESSION_ID\" \
-             --name \"$WARREN_SESSION_NAME\" \"$WARREN_PROMPT\""
-        )
-    } else {
-        format!("{command}{extra} \"$WARREN_PROMPT\"")
-    };
+    // Interactive launch: prompt is the positional arg (no `-p`) so a Claude run
+    // is picker-visible. Session id/name/prompt ride in the environment (tmux
+    // `-e` injects them into the new session) so no user text is shell-escaped.
+    let inner = build_line(&command, agent, false, session_id.is_some(), extra_args);
     // Run through the login shell so the detached session inherits the user's
     // full environment (PATH for warren-mcp, hook tools, node, …).
     let line = login_wrap(&inner);
@@ -284,11 +320,63 @@ pub fn spawn_detached(
     Ok(result)
 }
 
+/// Headless detached launch: spawn the command in the background (no PTY/tmux),
+/// appending its output to a run log under `.agent/audit/runs/`. The child is
+/// reparented when warren exits, so the run continues. Used for headless Custom
+/// agents.
+fn spawn_background(
+    ws: &Workspace,
+    agent: &Agent,
+    session_name: &str,
+    prompt: &str,
+    extra_args: &[String],
+) -> Result<RunResult> {
+    let repo = Path::new(&ws.repo_path);
+    let command = resolve_command(agent);
+
+    let inner = build_line(&command, agent, true, false, extra_args);
+    let line = login_wrap(&inner);
+
+    let dir = repo.join(".agent").join("audit").join("runs");
+    std::fs::create_dir_all(&dir)?;
+    let log_path = dir.join(format!("{}-bg.log", now()));
+    let log = std::fs::File::create(&log_path)?;
+    let log_err = log.try_clone()?;
+
+    let mut cmd = Command::new("sh");
+    cmd.arg("-c")
+        .arg(&line)
+        .current_dir(repo)
+        .env("WARREN_PROMPT", prompt)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(log))
+        .stderr(Stdio::from(log_err));
+
+    let success = cmd.spawn().is_ok();
+    let result = RunResult {
+        success,
+        stdout: String::new(),
+        stderr: String::new(),
+        session_id: None,
+        tmux_session: None,
+    };
+
+    write_audit(
+        repo,
+        &command,
+        &result,
+        session_name,
+        prompt,
+        "headless-detached",
+    )?;
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::tempdir;
-    use warren_types::{ApprovalPolicy, Workspace};
+    use warren_types::{AgentKind, ApprovalPolicy, CustomLaunch, Workspace};
 
     fn ws(repo: &Path) -> Workspace {
         Workspace {
@@ -303,14 +391,24 @@ mod tests {
         }
     }
 
+    fn agent(command: &str, kind: AgentKind) -> Agent {
+        Agent {
+            id: "a".into(),
+            display_name: kind.label().into(),
+            kind,
+            command: command.into(),
+            is_default: false,
+            custom: None,
+        }
+    }
+
     #[test]
     fn claude_code_mints_and_records_a_session_id() {
         let repo = tempdir().unwrap();
         // `true` ignores the appended flags and exits 0 — no live agent needed.
         let r = run_agent(
             &ws(repo.path()),
-            "true",
-            AgentKind::ClaudeCode,
+            &agent("true", AgentKind::ClaudeCode),
             "nightly",
             "hi",
             &[],
@@ -345,8 +443,7 @@ mod tests {
         // `echo` prints whatever flags it's handed, so we can see arg injection.
         let r = run_agent(
             &ws(repo.path()),
-            "echo",
-            AgentKind::ClaudeCode,
+            &agent("echo", AgentKind::ClaudeCode),
             "nightly",
             "hi",
             &["--dangerously-skip-permissions".to_string()],
@@ -362,6 +459,40 @@ mod tests {
             flag_at < session_at,
             "extra args must precede warren's flags"
         );
+    }
+
+    #[test]
+    fn codex_uses_exec_subcommand_when_headless_and_no_session() {
+        let repo = tempdir().unwrap();
+        let r = run_agent(
+            &ws(repo.path()),
+            &agent("echo", AgentKind::Codex),
+            "nightly",
+            "hi",
+            &[],
+        )
+        .unwrap();
+        assert!(r.success);
+        // `echo exec hi` — Codex's headless subcommand precedes the prompt and no
+        // Claude session flag is added.
+        assert!(r.stdout.trim_start().starts_with("exec"), "{}", r.stdout);
+        assert!(!r.stdout.contains("--session-id"));
+        assert!(r.session_id.is_none());
+    }
+
+    #[test]
+    fn custom_env_only_appends_nothing() {
+        let repo = tempdir().unwrap();
+        let mut a = agent("echo done", AgentKind::Custom);
+        a.custom = Some(CustomLaunch {
+            interactive: true,
+            prompt: PromptDelivery::EnvOnly,
+        });
+        let r = run_agent(&ws(repo.path()), &a, "nightly", "the-prompt", &[]).unwrap();
+        assert!(r.success);
+        // The prompt is not on the command line (env-only); only the command runs.
+        assert_eq!(r.stdout.trim(), "done");
+        assert!(!r.stdout.contains("the-prompt"));
     }
 
     #[test]
@@ -386,8 +517,7 @@ mod tests {
         std::env::set_var("WARREN_TMUX", "true");
         let r = spawn_detached(
             &ws(repo.path()),
-            "claude",
-            AgentKind::ClaudeCode,
+            &agent("claude", AgentKind::ClaudeCode),
             "nightly",
             "do the thing",
             &[],
@@ -411,5 +541,34 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(entry).unwrap()).unwrap();
         assert_eq!(logged["mode"].as_str(), Some("interactive-detached"));
         assert_eq!(logged["tmux_session"].as_str(), Some(tmux.as_str()));
+    }
+
+    #[test]
+    fn headless_custom_spawns_in_background_and_records() {
+        let repo = tempdir().unwrap();
+        let mut a = agent("true", AgentKind::Custom);
+        a.custom = Some(CustomLaunch {
+            interactive: false,
+            prompt: PromptDelivery::Positional,
+        });
+        let r = spawn_detached(&ws(repo.path()), &a, "nightly", "hi", &[]).unwrap();
+        assert!(r.success);
+        assert!(r.tmux_session.is_none());
+        assert!(r.session_id.is_none());
+
+        let runs = repo.path().join(".agent/audit/runs");
+        let modes: Vec<String> = std::fs::read_dir(&runs)
+            .unwrap()
+            .filter_map(|e| {
+                let p = e.ok()?.path();
+                if p.extension()?.to_str()? != "json" {
+                    return None;
+                }
+                let v: serde_json::Value =
+                    serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()?;
+                Some(v["mode"].as_str()?.to_string())
+            })
+            .collect();
+        assert!(modes.iter().any(|m| m == "headless-detached"));
     }
 }

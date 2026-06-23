@@ -15,8 +15,9 @@ use std::collections::{BTreeMap, HashSet};
 
 use warren_core::Engine;
 use warren_types::{
-    Agent, AgentKind, ApprovalRequest, ApprovalState, Brief, DoctorReport, McpServer, Schedule,
-    ScheduleSpec, SensorBinding, SensorKind, Task, TaskState, Workflow, Workspace, WrapPolicy,
+    Agent, AgentKind, ApprovalRequest, ApprovalState, Brief, CustomLaunch, DoctorReport, McpServer,
+    PromptDelivery, Schedule, ScheduleSpec, SensorBinding, SensorKind, Task, TaskState, Workflow,
+    Workspace, WrapPolicy,
 };
 
 /// Which main pane is showing.
@@ -96,6 +97,9 @@ pub struct AppState {
     pub agent_form_open: bool,
     /// Agent kind chosen in the add-agent form.
     pub agent_form_kind: AgentKind,
+    /// Custom-agent launch knobs (used when the chosen/edited kind is Custom).
+    pub agent_form_interactive: bool,
+    pub agent_form_prompt: PromptDelivery,
 
     // Snapshot of the selected workspace (reloaded on every action).
     pub approvals: Vec<ApprovalRequest>,
@@ -135,6 +139,12 @@ pub struct AppState {
     pub schedule_wake: bool,
     /// Workflow chosen in the add-schedule form (the schedule runs it).
     pub schedule_workflow_id: Option<String>,
+    /// Agent override chosen in the add-schedule form (None = the workflow's).
+    pub schedule_agent: Option<String>,
+    /// Agent override chosen in the add-workflow form (None = the workspace's).
+    pub wf_form_agent: Option<String>,
+    /// Agent override chosen in the edit-workflow form (None = the workspace's).
+    pub edit_wf_agent: Option<String>,
     /// Whether the add-workflow form is open.
     pub workflow_form_open: bool,
     /// Workflow id awaiting a remove confirmation (two-step trash button).
@@ -190,6 +200,8 @@ impl AppState {
             ws_form_agent,
             agent_form_open: false,
             agent_form_kind: AgentKind::ClaudeCode,
+            agent_form_interactive: true,
+            agent_form_prompt: PromptDelivery::Positional,
             approvals: Vec::new(),
             approval_status_filter: Some(ApprovalState::Pending),
             tasks: Vec::new(),
@@ -211,6 +223,9 @@ impl AppState {
             schedule_cadence: Cadence::EveryMinutes,
             schedule_wake: false,
             schedule_workflow_id: None,
+            schedule_agent: None,
+            wf_form_agent: None,
+            edit_wf_agent: None,
             workflow_form_open: false,
             confirm_remove_workflow: None,
             editing_workflow_id: None,
@@ -539,11 +554,13 @@ impl AppState {
         }
         let (name, command) = (name.trim().to_string(), command.trim().to_string());
         let args: Vec<String> = args.split_whitespace().map(str::to_string).collect();
+        let agent = self.wf_form_agent.clone();
         self.act(move |eng| {
-            let w = eng.add_workflow(&ws, &name, &command, args)?;
+            let w = eng.add_workflow(&ws, &name, &command, args, agent)?;
             Ok(format!("Added workflow {} — {}", w.id, w.name))
         });
         self.workflow_form_open = false;
+        self.wf_form_agent = None;
     }
 
     pub fn update_workflow(&mut self, id: String, name: String, command: String, args: String) {
@@ -556,8 +573,11 @@ impl AppState {
         }
         let (name, command) = (name.trim().to_string(), command.trim().to_string());
         let args: Vec<String> = args.split_whitespace().map(str::to_string).collect();
+        // Always pass the picked agent (Some(None) clears it to the workspace's).
+        let agent = Some(self.edit_wf_agent.clone());
         self.act(move |eng| {
-            let w = eng.update_workflow(&ws, &id, Some(&name), Some(&command), Some(args))?;
+            let w =
+                eng.update_workflow(&ws, &id, Some(&name), Some(&command), Some(args), agent)?;
             Ok(format!("Updated workflow {} — {}", w.id, w.name))
         });
         self.editing_workflow_id = None;
@@ -627,11 +647,25 @@ impl AppState {
             },
         };
         let name = name.trim().to_string();
+        let agent = self.schedule_agent.clone();
         self.act(move |eng| {
-            let s = eng.add_schedule(&ws, &name, spec, &workflow_id, wake)?;
+            let s = eng.add_schedule(&ws, &name, spec, &workflow_id, agent, wake)?;
             Ok(format!("Added schedule {} — {}", s.id, s.name))
         });
         self.schedule_form_open = false;
+        self.schedule_agent = None;
+    }
+
+    /// Set (or clear, with `None`) a schedule's agent override after creation.
+    pub fn set_schedule_agent(&mut self, id: String, agent: Option<String>) {
+        let ws = match self.require_ws() {
+            Ok(w) => w,
+            Err(e) => return self.fail(e),
+        };
+        self.act(move |eng| {
+            let s = eng.set_schedule_agent(&ws, &id, agent)?;
+            Ok(format!("Schedule {} agent updated", s.id))
+        });
     }
 
     pub fn remove_schedule(&mut self, id: String) {
@@ -852,8 +886,9 @@ impl AppState {
         let name = name.trim().to_string();
         let command = command.trim().to_string();
         let kind = self.agent_form_kind;
+        let custom = (kind == AgentKind::Custom).then(|| self.agent_form_custom());
         self.act(move |eng| {
-            let a = eng.add_agent(&id, &name, kind, &command)?;
+            let a = eng.add_agent(&id, &name, kind, &command, custom)?;
             Ok(format!("Added agent '{}' ({})", a.id, a.command))
         });
         if !self.status_is_error {
@@ -862,8 +897,26 @@ impl AppState {
         }
     }
 
+    /// The [`CustomLaunch`] config from the add/edit-agent form's knobs.
+    fn agent_form_custom(&self) -> CustomLaunch {
+        CustomLaunch {
+            interactive: self.agent_form_interactive,
+            prompt: self.agent_form_prompt.clone(),
+        }
+    }
+
     /// Begin editing an agent's name + command (loads into the edit fields).
+    /// Seeds the custom-launch knobs from the agent so the form reflects it.
     pub fn begin_edit_agent(&mut self, id: String) {
+        if let Some(c) = self
+            .agents
+            .iter()
+            .find(|a| a.id == id)
+            .and_then(|a| a.custom_launch())
+        {
+            self.agent_form_interactive = c.interactive;
+            self.agent_form_prompt = c.prompt;
+        }
         self.editing_agent_id = Some(id);
     }
 
@@ -877,8 +930,15 @@ impl AppState {
         let name = name.trim().to_string();
         let command = command.trim().to_string();
         let id2 = id.clone();
+        // Only a Custom agent carries launch knobs to update.
+        let custom = self
+            .agents
+            .iter()
+            .find(|a| a.id == id)
+            .filter(|a| a.kind == AgentKind::Custom)
+            .map(|_| self.agent_form_custom());
         self.act(move |eng| {
-            let a = eng.update_agent(&id2, &name, &command)?;
+            let a = eng.update_agent(&id2, &name, &command, custom)?;
             Ok(format!("Updated agent '{}' ({})", a.id, a.command))
         });
         if !self.status_is_error {

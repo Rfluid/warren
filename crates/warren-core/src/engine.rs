@@ -69,8 +69,10 @@ impl Engine {
         display_name: &str,
         kind: warren_types::AgentKind,
         command: &str,
+        custom: Option<warren_types::CustomLaunch>,
     ) -> Result<warren_types::Agent> {
-        self.registry.add_agent(id, display_name, kind, command)
+        self.registry
+            .add_agent(id, display_name, kind, command, custom)
     }
 
     pub fn update_agent(
@@ -78,8 +80,10 @@ impl Engine {
         id: &str,
         display_name: &str,
         command: &str,
+        custom: Option<warren_types::CustomLaunch>,
     ) -> Result<warren_types::Agent> {
-        self.registry.update_agent(id, display_name, command)
+        self.registry
+            .update_agent(id, display_name, command, custom)
     }
 
     pub fn remove_agent(&mut self, id: &str) -> Result<()> {
@@ -371,17 +375,34 @@ impl Engine {
     // ---- workflows ------------------------------------------------------
 
     /// Create a named, reusable workflow (an agent prompt runnable any time).
+    /// `agent_ref` picks which agent runs it (`None` = the workspace's agent);
+    /// it is validated against the registry when set.
     pub fn add_workflow(
         &self,
         ws: &str,
         name: &str,
         command: &str,
         args: Vec<String>,
+        agent_ref: Option<String>,
     ) -> Result<Workflow> {
+        let agent_ref = self.check_agent_ref(agent_ref)?;
         let store = self.store(ws)?;
-        let w = scheduler::new_workflow(&ws.to_string(), name, command, args);
+        let w = scheduler::new_workflow(&ws.to_string(), name, command, args, agent_ref);
         store.upsert_workflow(&w)?;
         Ok(w)
+    }
+
+    /// Validate an optional agent override against the registry. An empty string
+    /// is treated as "clear" (`None`); an unknown id is an error.
+    fn check_agent_ref(&self, agent_ref: Option<String>) -> Result<Option<String>> {
+        match agent_ref {
+            Some(id) if !id.trim().is_empty() => {
+                let id = id.trim().to_string();
+                self.registry.get_agent(&id)?;
+                Ok(Some(id))
+            }
+            _ => Ok(None),
+        }
     }
 
     pub fn list_workflows(&self, ws: &str) -> Result<Vec<Workflow>> {
@@ -394,7 +415,9 @@ impl Engine {
             .ok_or_else(|| Error::WorkflowNotFound(id.to_string()))
     }
 
-    /// Edit an existing workflow's name/command/args in place.
+    /// Edit an existing workflow's name/command/args/agent in place. `agent_ref`
+    /// of `Some(Some(id))` sets the agent (validated), `Some(None)` clears it back
+    /// to the workspace default, and `None` leaves it unchanged.
     pub fn update_workflow(
         &self,
         ws: &str,
@@ -402,6 +425,7 @@ impl Engine {
         name: Option<&str>,
         command: Option<&str>,
         args: Option<Vec<String>>,
+        agent_ref: Option<Option<String>>,
     ) -> Result<Workflow> {
         let store = self.store(ws)?;
         let mut w = store
@@ -415,6 +439,9 @@ impl Engine {
         }
         if let Some(a) = args {
             w.args = a;
+        }
+        if let Some(ar) = agent_ref {
+            w.agent_ref = self.check_agent_ref(ar)?;
         }
         w.updated_at = now();
         store.upsert_workflow(&w)?;
@@ -433,36 +460,41 @@ impl Engine {
         Ok(())
     }
 
-    /// Run a workflow once, immediately, in a detached interactive session.
+    /// Run a workflow once, immediately, detached. Uses the workflow's agent
+    /// override when set, else the workspace's agent.
     pub fn run_workflow(&self, ws: &str, id: &str) -> Result<(Workflow, RunResult)> {
         let workspace = self.registry.get(ws)?.clone();
-        let command = self.registry.agent_command(&workspace);
-        let kind = self.registry.agent_kind(&workspace);
         let w = self
             .store(ws)?
             .get_workflow(id)?
             .ok_or_else(|| Error::WorkflowNotFound(id.to_string()))?;
-        let result =
-            runner::spawn_detached(&workspace, &command, kind, &w.name, &w.command, &w.args)?;
+        let agent = self
+            .registry
+            .resolve_run_agent(&workspace, &[w.agent_ref.as_deref()]);
+        let result = runner::spawn_detached(&workspace, &agent, &w.name, &w.command, &w.args)?;
         Ok((w, result))
     }
 
     // ---- schedules (F7) -------------------------------------------------
 
+    /// Add a schedule that runs `workflow_id` on `spec`. `agent_ref` overrides
+    /// the agent for this schedule (`None` = the workflow's, then workspace's).
     pub fn add_schedule(
         &self,
         ws: &str,
         name: &str,
         spec: ScheduleSpec,
         workflow_id: &str,
+        agent_ref: Option<String>,
         wake: bool,
     ) -> Result<Schedule> {
+        let agent_ref = self.check_agent_ref(agent_ref)?;
         let store = self.store(ws)?;
         // Reject a schedule that points at a workflow that doesn't exist.
         if store.get_workflow(workflow_id)?.is_none() {
             return Err(Error::WorkflowNotFound(workflow_id.to_string()));
         }
-        let s = scheduler::new_schedule(&ws.to_string(), name, spec, workflow_id, wake);
+        let s = scheduler::new_schedule(&ws.to_string(), name, spec, workflow_id, agent_ref, wake);
         store.upsert_schedule(&s)?;
         Ok(s)
     }
@@ -506,12 +538,29 @@ impl Engine {
         Ok(s)
     }
 
+    /// Set (or clear, with an empty/`None` value) a schedule's agent override.
+    pub fn set_schedule_agent(
+        &self,
+        ws: &str,
+        id: &str,
+        agent_ref: Option<String>,
+    ) -> Result<Schedule> {
+        let agent_ref = self.check_agent_ref(agent_ref)?;
+        let store = self.store(ws)?;
+        let mut s = store
+            .list_schedules()?
+            .into_iter()
+            .find(|x| x.id == id)
+            .ok_or_else(|| Error::ScheduleNotFound(id.to_string()))?;
+        s.agent_ref = agent_ref;
+        store.upsert_schedule(&s)?;
+        Ok(s)
+    }
+
     /// Run a single schedule immediately, regardless of whether it is due.
     /// Updates `last_run` just like a scheduler tick would.
     pub fn run_schedule(&self, ws: &str, id: &str) -> Result<(Schedule, RunResult)> {
         let workspace = self.registry.get(ws)?.clone();
-        let command = self.registry.agent_command(&workspace);
-        let kind = self.registry.agent_kind(&workspace);
         let store = self.store(ws)?;
         let mut s = store
             .list_schedules()?
@@ -521,11 +570,15 @@ impl Engine {
         let wf = store
             .get_workflow(&s.workflow_id)?
             .ok_or_else(|| Error::WorkflowNotFound(s.workflow_id.clone()))?;
+        // Schedule override wins over the workflow's, then the workspace's agent.
+        let agent = self.registry.resolve_run_agent(
+            &workspace,
+            &[s.agent_ref.as_deref(), wf.agent_ref.as_deref()],
+        );
         // Name the session after the schedule so it's recognizable in Claude's
-        // `/resume` picker and the run audit. Schedules launch interactively and
-        // detached (tmux) so the spawned session is resumable + picker-visible.
-        let result =
-            runner::spawn_detached(&workspace, &command, kind, &s.name, &wf.command, &wf.args)?;
+        // `/resume` picker and the run audit. Schedules launch detached so the
+        // spawned session is resumable + picker-visible.
+        let result = runner::spawn_detached(&workspace, &agent, &s.name, &wf.command, &wf.args)?;
         s.last_run = Some(now());
         store.upsert_schedule(&s)?;
         Ok((s, result))
@@ -535,8 +588,6 @@ impl Engine {
     /// `(schedule, run result)` per fired entry.
     pub fn tick(&self, ws: &str) -> Result<Vec<(Schedule, RunResult)>> {
         let workspace = self.registry.get(ws)?.clone();
-        let command = self.registry.agent_command(&workspace);
-        let kind = self.registry.agent_kind(&workspace);
         let store = self.store(ws)?;
         let mut fired = Vec::new();
         for mut s in scheduler::due(&store, None)? {
@@ -546,11 +597,16 @@ impl Engine {
                 Some(wf) => wf,
                 None => continue,
             };
+            // Schedule override wins over the workflow's, then the workspace's.
+            let agent = self.registry.resolve_run_agent(
+                &workspace,
+                &[s.agent_ref.as_deref(), wf.agent_ref.as_deref()],
+            );
             // Name the session after the schedule so it's recognizable in
-            // Claude's `/resume` picker and the run audit. Detached + interactive
-            // (tmux) so the spawned session is resumable + picker-visible.
+            // Claude's `/resume` picker and the run audit. Detached so the
+            // spawned session is resumable + picker-visible.
             let result =
-                runner::spawn_detached(&workspace, &command, kind, &s.name, &wf.command, &wf.args)?;
+                runner::spawn_detached(&workspace, &agent, &s.name, &wf.command, &wf.args)?;
             s.last_run = Some(now());
             store.upsert_schedule(&s)?;
             fired.push((s, result));
@@ -563,9 +619,8 @@ impl Engine {
     /// Run the workspace agent once with an ad-hoc prompt.
     pub fn run(&self, ws: &str, prompt: &str) -> Result<RunResult> {
         let workspace = self.registry.get(ws)?.clone();
-        let command = self.registry.agent_command(&workspace);
-        let kind = self.registry.agent_kind(&workspace);
-        runner::run_agent(&workspace, &command, kind, "manual run", prompt, &[])
+        let agent = self.registry.resolve_run_agent(&workspace, &[]);
+        runner::run_agent(&workspace, &agent, "manual run", prompt, &[])
     }
 
     // ---- spawned sessions (tmux) ---------------------------------------
@@ -846,7 +901,7 @@ mod tests {
 
         // Added with wake=true → persisted as true.
         let wf = engine
-            .add_workflow("work", "nightly", "do the nightly thing", vec![])
+            .add_workflow("work", "nightly", "do the nightly thing", vec![], None)
             .unwrap();
         let s = engine
             .add_schedule(
@@ -854,6 +909,7 @@ mod tests {
                 "nightly",
                 ScheduleSpec::DailyAt { hour: 3, minute: 0 },
                 &wf.id,
+                None,
                 true,
             )
             .unwrap();
@@ -872,6 +928,69 @@ mod tests {
         // Survives a fresh engine open (read back from SQLite, not cache).
         let engine2 = Engine::open(home.path()).unwrap();
         assert!(engine2.list_schedules("work").unwrap()[0].wake);
+    }
+
+    #[test]
+    fn workflow_and_schedule_agent_overrides_persist_and_resolve() {
+        use warren_types::{AgentKind, ScheduleSpec};
+
+        let home = tempdir().unwrap();
+        let repo = tempdir().unwrap();
+        std::env::set_var("WARREN_HOME", home.path());
+        let mut engine = Engine::open(home.path()).unwrap();
+        engine
+            .add_workspace("work", "Work", repo.path().to_str().unwrap(), None, None)
+            .unwrap();
+        // A second backend to override onto (the seeded "claude" is the default).
+        engine
+            .add_agent("codex", "Codex", AgentKind::Codex, "", None)
+            .unwrap();
+
+        // Workflow pins codex; schedule overrides back to claude.
+        let wf = engine
+            .add_workflow("work", "nightly", "do it", vec![], Some("codex".into()))
+            .unwrap();
+        assert_eq!(wf.agent_ref.as_deref(), Some("codex"));
+        let s = engine
+            .add_schedule(
+                "work",
+                "nightly",
+                ScheduleSpec::EveryMinutes { minutes: 30 },
+                &wf.id,
+                Some("claude".into()),
+                false,
+            )
+            .unwrap();
+        assert_eq!(s.agent_ref.as_deref(), Some("claude"));
+
+        // Unknown agent ids are rejected.
+        assert!(engine
+            .add_workflow("work", "bad", "x", vec![], Some("nope".into()))
+            .is_err());
+
+        // Resolution precedence: schedule override → workflow → workspace default.
+        let ws = engine.get_workspace("work").unwrap().clone();
+        let reg = engine.registry();
+        assert_eq!(
+            reg.resolve_run_agent(&ws, &[wf.agent_ref.as_deref()]).kind,
+            AgentKind::Codex
+        );
+        assert_eq!(
+            reg.resolve_run_agent(&ws, &[s.agent_ref.as_deref(), wf.agent_ref.as_deref()])
+                .kind,
+            AgentKind::ClaudeCode
+        );
+
+        // Clearing the workflow override falls back to the workspace's agent.
+        let wf = engine
+            .update_workflow("work", &wf.id, None, None, None, Some(None))
+            .unwrap();
+        assert_eq!(wf.agent_ref, None);
+
+        // Survives a fresh engine open (read back from SQLite text/db).
+        let engine2 = Engine::open(home.path()).unwrap();
+        let listed = engine2.list_schedules("work").unwrap();
+        assert_eq!(listed[0].agent_ref.as_deref(), Some("claude"));
     }
 
     #[test]

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use warren_types::{
-    Agent, AgentKind, ApprovalPolicy, McpServer, SensorBinding, Workspace, WrapPolicy,
+    Agent, AgentKind, ApprovalPolicy, CustomLaunch, McpServer, SensorBinding, Workspace, WrapPolicy,
 };
 
 use crate::error::{Error, Result};
@@ -67,6 +67,7 @@ impl Registry {
                 kind: AgentKind::ClaudeCode,
                 command: AgentKind::ClaudeCode.default_command().into(),
                 is_default: true,
+                custom: None,
             });
             reg.save()?;
         }
@@ -317,12 +318,15 @@ impl Registry {
     }
 
     /// Register a new agent. The first agent added becomes the default.
+    /// `custom` carries the launch knobs for [`AgentKind::Custom`] agents; it is
+    /// ignored (and defaulted away) for built-in kinds.
     pub fn add_agent(
         &mut self,
         id: &str,
         display_name: &str,
         kind: AgentKind,
         command: &str,
+        custom: Option<CustomLaunch>,
     ) -> Result<Agent> {
         let id = id.trim();
         if id.is_empty() {
@@ -332,6 +336,11 @@ impl Registry {
             return Err(Error::Invalid(format!("agent '{id}' already exists")));
         }
         let command = command.trim();
+        if kind == AgentKind::Custom && command.is_empty() {
+            return Err(Error::Invalid(
+                "a custom agent needs a launch command".into(),
+            ));
+        }
         let agent = Agent {
             id: id.to_string(),
             display_name: if display_name.trim().is_empty() {
@@ -346,6 +355,7 @@ impl Registry {
                 command.to_string()
             },
             is_default: self.file.agents.is_empty(),
+            custom: (kind == AgentKind::Custom).then(|| custom.unwrap_or_default()),
         };
         self.file.agents.push(agent.clone());
         self.save()?;
@@ -378,15 +388,28 @@ impl Registry {
         self.save()
     }
 
-    /// Update an existing agent's display name and command. Empty values fall
-    /// back to the kind's defaults. The id and kind are immutable.
-    pub fn update_agent(&mut self, id: &str, display_name: &str, command: &str) -> Result<Agent> {
+    /// Update an existing agent's display name, command, and (for Custom agents)
+    /// launch knobs. Empty name/command fall back to the kind's defaults; `custom`
+    /// of `None` leaves the existing launch config untouched. Id and kind are
+    /// immutable.
+    pub fn update_agent(
+        &mut self,
+        id: &str,
+        display_name: &str,
+        command: &str,
+        custom: Option<CustomLaunch>,
+    ) -> Result<Agent> {
         let kind = match self.file.agents.iter().find(|a| a.id == id) {
             Some(a) => a.kind,
             None => return Err(Error::Invalid(format!("unknown agent '{id}'"))),
         };
         let display_name = display_name.trim();
         let command = command.trim();
+        if kind == AgentKind::Custom && command.is_empty() {
+            return Err(Error::Invalid(
+                "a custom agent needs a launch command".into(),
+            ));
+        }
         let agent = {
             // Safe: we just confirmed the agent exists above.
             let a = self.file.agents.iter_mut().find(|a| a.id == id).unwrap();
@@ -400,6 +423,11 @@ impl Registry {
             } else {
                 command.to_string()
             };
+            if kind == AgentKind::Custom {
+                if let Some(c) = custom {
+                    a.custom = Some(c);
+                }
+            }
             a.clone()
         };
         self.save()?;
@@ -442,6 +470,30 @@ impl Registry {
         self.resolve_agent(ws)
             .map(|a| a.kind)
             .unwrap_or(AgentKind::ClaudeCode)
+    }
+
+    /// Resolve the [`Agent`] that should run, honoring an explicit override id
+    /// (e.g. a workflow's or schedule's `agent_ref`) first, then the workspace's
+    /// agent, then a synthetic bare-`claude` so a run never dead-ends. The
+    /// returned value is owned so callers (the runner) get command + kind +
+    /// custom config together.
+    ///
+    /// `overrides` is tried in order; the first id that names a registered agent
+    /// wins. This lets a schedule override a workflow override a workspace.
+    pub fn resolve_run_agent(&self, ws: &Workspace, overrides: &[Option<&str>]) -> Agent {
+        for id in overrides.iter().flatten() {
+            if let Some(a) = self.file.agents.iter().find(|a| &a.id == id) {
+                return a.clone();
+            }
+        }
+        self.resolve_agent(ws).cloned().unwrap_or_else(|| Agent {
+            id: "claude".into(),
+            display_name: AgentKind::ClaudeCode.label().into(),
+            kind: AgentKind::ClaudeCode,
+            command: AgentKind::ClaudeCode.default_command().into(),
+            is_default: false,
+            custom: None,
+        })
     }
 
     /// Open the durable store for a workspace.

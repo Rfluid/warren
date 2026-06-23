@@ -10,7 +10,10 @@ use anyhow::Result;
 use clap::{Args, Parser, Subcommand};
 use warren_core::approval::{Proposal, Proposed};
 use warren_core::Engine;
-use warren_types::{AgentKind, McpServer, ScheduleSpec, SensorKind, TaskState, WrapPolicy};
+use warren_types::{
+    AgentKind, CustomLaunch, McpServer, PromptDelivery, ScheduleSpec, SensorKind, TaskState,
+    WrapPolicy,
+};
 
 #[derive(Parser)]
 #[command(
@@ -133,16 +136,25 @@ enum AgentCmd {
     Add {
         /// Stable id, e.g. "claude-work".
         id: String,
-        /// Backend kind (only `claudecode` today). Defaults to claudecode.
+        /// Backend kind: `claudecode` (default), `codex`, or `custom`.
         #[arg(long, default_value = "claudecode")]
         kind: String,
         /// Human-readable name (defaults to the kind's label).
         #[arg(long)]
         name: Option<String>,
-        /// Launch command (defaults to the kind's default, e.g. `claude`).
-        /// Carries its own login/config, e.g. `CLAUDE_CONFIG_DIR=… claude`.
+        /// Launch command (defaults to the kind's default, e.g. `claude`;
+        /// required for `custom`). Carries its own login/config, e.g.
+        /// `CLAUDE_CONFIG_DIR=… claude`.
         #[arg(long)]
         command: Option<String>,
+        /// `custom` only: run headless/detached instead of an interactive
+        /// (tmux, resumable) session.
+        #[arg(long)]
+        headless: bool,
+        /// `custom` only: how the prompt is delivered — `positional` (default),
+        /// `stdin`, `env`, or `flag:<flag>` (e.g. `flag:-p`).
+        #[arg(long)]
+        prompt: Option<String>,
     },
     /// Remove an agent backend (must not be used by a workspace).
     Remove { id: String },
@@ -355,11 +367,14 @@ enum WorkflowCmd {
         /// (e.g. --arg --dangerously-skip-permissions).
         #[arg(long = "arg")]
         args: Vec<String>,
+        /// Agent backend id to run this workflow (default: the workspace's agent).
+        #[arg(long)]
+        agent: Option<String>,
     },
     List {
         workspace: String,
     },
-    /// Edit a workflow's name/command/args.
+    /// Edit a workflow's name/command/args/agent.
     Update {
         workspace: String,
         id: String,
@@ -373,6 +388,12 @@ enum WorkflowCmd {
         args: Vec<String>,
         #[arg(long)]
         clear_args: bool,
+        /// Set the agent backend that runs this workflow.
+        #[arg(long)]
+        agent: Option<String>,
+        /// Clear the agent override (run with the workspace's agent).
+        #[arg(long)]
+        clear_agent: bool,
     },
     Remove {
         workspace: String,
@@ -397,6 +418,10 @@ enum ScheduleCmd {
         every_minutes: Option<u64>,
         #[arg(long)]
         daily_at: Option<String>,
+        /// Agent backend id to run this schedule (default: the workflow's, then
+        /// the workspace's agent).
+        #[arg(long)]
+        agent: Option<String>,
         /// Wake the machine from suspend so this run fires on time. Requires
         /// `warren timer wake-sync` (sudo) to (re)build the RTC-wake unit.
         /// Only wakes from suspend — not a full power-off.
@@ -947,14 +972,24 @@ fn agent(eng: &mut Engine, c: AgentCmd) -> Result<()> {
             kind,
             name,
             command,
+            headless,
+            prompt,
         } => {
             let k = AgentKind::parse(&kind)
                 .ok_or_else(|| anyhow::anyhow!("unknown agent kind: {kind}"))?;
+            let custom = (k == AgentKind::Custom).then(|| CustomLaunch {
+                interactive: !headless,
+                prompt: prompt
+                    .as_deref()
+                    .map(parse_prompt_delivery)
+                    .unwrap_or_default(),
+            });
             let a = eng.add_agent(
                 &id,
                 name.as_deref().unwrap_or(""),
                 k,
                 command.as_deref().unwrap_or(""),
+                custom,
             )?;
             println!("added agent '{}' → {}", a.id, a.command);
         }
@@ -1342,8 +1377,9 @@ fn workflow(eng: &Engine, c: WorkflowCmd) -> Result<()> {
             name,
             command,
             args,
+            agent,
         } => {
-            let w = eng.add_workflow(&workspace, &name, &command, args)?;
+            let w = eng.add_workflow(&workspace, &name, &command, args, agent)?;
             println!("added workflow {} — {}", w.id, w.name);
         }
         WorkflowCmd::List { workspace } => {
@@ -1353,8 +1389,12 @@ fn workflow(eng: &Engine, c: WorkflowCmd) -> Result<()> {
             }
             for w in list {
                 println!(
-                    "{:<14} {:<20} cmd={:?} args={:?}",
-                    w.id, w.name, w.command, w.args
+                    "{:<14} {:<20} agent={} cmd={:?} args={:?}",
+                    w.id,
+                    w.name,
+                    w.agent_ref.as_deref().unwrap_or("(workspace)"),
+                    w.command,
+                    w.args
                 );
             }
         }
@@ -1365,14 +1405,28 @@ fn workflow(eng: &Engine, c: WorkflowCmd) -> Result<()> {
             command,
             args,
             clear_args,
+            agent,
+            clear_agent,
         } => {
             let args = if clear_args || !args.is_empty() {
                 Some(args)
             } else {
                 None
             };
-            let w =
-                eng.update_workflow(&workspace, &id, name.as_deref(), command.as_deref(), args)?;
+            // `--clear-agent` wins; `--agent X` sets; neither leaves it untouched.
+            let agent_ref = if clear_agent {
+                Some(None)
+            } else {
+                agent.map(Some)
+            };
+            let w = eng.update_workflow(
+                &workspace,
+                &id,
+                name.as_deref(),
+                command.as_deref(),
+                args,
+                agent_ref,
+            )?;
             println!("updated workflow {} — {}", w.id, w.name);
         }
         WorkflowCmd::Remove { workspace, id } => {
@@ -1395,6 +1449,7 @@ fn schedule(eng: &Engine, c: ScheduleCmd) -> Result<()> {
             workflow_id,
             every_minutes,
             daily_at,
+            agent,
             wake,
         } => {
             let spec = match (every_minutes, daily_at) {
@@ -1405,7 +1460,7 @@ fn schedule(eng: &Engine, c: ScheduleCmd) -> Result<()> {
                 }
                 _ => anyhow::bail!("pass exactly one of --every-minutes or --daily-at HH:MM"),
             };
-            let s = eng.add_schedule(&workspace, &name, spec, &workflow_id, wake)?;
+            let s = eng.add_schedule(&workspace, &name, spec, &workflow_id, agent, wake)?;
             println!(
                 "added schedule {} — {} (workflow {})",
                 s.id, s.name, s.workflow_id
@@ -1421,8 +1476,14 @@ fn schedule(eng: &Engine, c: ScheduleCmd) -> Result<()> {
             }
             for s in list {
                 println!(
-                    "{:<14} {:<20} {:?} enabled={} wake={} workflow={}",
-                    s.id, s.name, s.spec, s.enabled, s.wake, s.workflow_id
+                    "{:<14} {:<20} {:?} enabled={} wake={} workflow={} agent={}",
+                    s.id,
+                    s.name,
+                    s.spec,
+                    s.enabled,
+                    s.wake,
+                    s.workflow_id,
+                    s.agent_ref.as_deref().unwrap_or("(workflow)")
                 );
             }
         }
@@ -1522,4 +1583,19 @@ fn parse_hhmm(s: &str) -> Result<(u8, u8)> {
         .split_once(':')
         .ok_or_else(|| anyhow::anyhow!("expected HH:MM, got {s}"))?;
     Ok((h.parse()?, m.parse()?))
+}
+
+/// Parse a Custom agent's prompt-delivery spec: `positional` (default), `stdin`,
+/// `env`, or `flag:<flag>` (e.g. `flag:-p`).
+fn parse_prompt_delivery(s: &str) -> PromptDelivery {
+    let s = s.trim();
+    match s.to_ascii_lowercase().as_str() {
+        "stdin" => PromptDelivery::Stdin,
+        "env" | "env_only" | "envonly" => PromptDelivery::EnvOnly,
+        lower if lower.starts_with("flag") => {
+            let flag = s.split_once(':').map(|(_, f)| f.trim()).unwrap_or("-p");
+            PromptDelivery::Flag(flag.to_string())
+        }
+        _ => PromptDelivery::Positional,
+    }
 }

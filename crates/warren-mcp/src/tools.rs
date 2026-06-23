@@ -23,7 +23,10 @@ use std::collections::BTreeMap;
 use serde_json::{json, Value};
 use warren_core::approval::{Proposal, Proposed};
 use warren_core::Engine;
-use warren_types::{AgentKind, McpServer, ReadTools, ScheduleSpec, TaskState, WrapPolicy};
+use warren_types::{
+    AgentKind, CustomLaunch, McpServer, PromptDelivery, ReadTools, ScheduleSpec, TaskState,
+    WrapPolicy,
+};
 
 /// The tool definitions advertised via `tools/list`.
 pub fn list() -> Value {
@@ -116,17 +119,19 @@ pub fn list() -> Value {
             "properties": {
                 "name": {"type": "string"},
                 "command": {"type": "string", "description": "Prompt handed to the agent."},
-                "args": {"type": "array", "items": {"type": "string"}, "description": "Extra CLI flags for the agent binary, e.g. [\"--dangerously-skip-permissions\"]."}
+                "args": {"type": "array", "items": {"type": "string"}, "description": "Extra CLI flags for the agent binary, e.g. [\"--dangerously-skip-permissions\"]."},
+                "agent": {"type": "string", "description": "Agent backend id to run this workflow. Omit to use the workspace's agent."}
             },
             "required": ["name","command"]
         })),
-        tool("workflow_update", "Edit a workflow's name, command, and/or args by id.", json!({
+        tool("workflow_update", "Edit a workflow's name, command, args, and/or agent by id.", json!({
             "type": "object",
             "properties": {
                 "id": {"type": "string"},
                 "name": {"type": "string"},
                 "command": {"type": "string"},
-                "args": {"type": "array", "items": {"type": "string"}}
+                "args": {"type": "array", "items": {"type": "string"}},
+                "agent": {"type": "string", "description": "Agent backend id to run this workflow (\"\" clears it back to the workspace's agent)."}
             },
             "required": ["id"]
         })),
@@ -148,6 +153,7 @@ pub fn list() -> Value {
                 "workflow_id": {"type": "string", "description": "Id of the workflow this schedule runs."},
                 "every_minutes": {"type": "integer"},
                 "daily_at": {"type": "string", "description": "HH:MM in 24h UTC."},
+                "agent": {"type": "string", "description": "Agent backend id to run this schedule. Omit to use the workflow's agent, then the workspace's."},
                 "wake": {"type": "boolean", "description": "Wake the machine from suspend so the run fires on time. Needs `warren timer wake-sync` (sudo) to arm the RTC alarm. Only wakes from suspend, not full power-off."}
             },
             "required": ["name","workflow_id"]
@@ -217,6 +223,34 @@ fn i64_or(args: &Value, key: &str, default: i64) -> i64 {
 
 fn parse_state(s: &str) -> Result<TaskState, String> {
     TaskState::parse(s).ok_or_else(|| format!("bad state '{s}' (open|in_progress|done|dropped)"))
+}
+
+/// Parse a Custom agent's prompt-delivery spec: `positional` (default), `stdin`,
+/// `env`, or `flag:<flag>` (e.g. `flag:-p`).
+fn parse_prompt_delivery(s: &str) -> PromptDelivery {
+    let s = s.trim();
+    match s.to_ascii_lowercase().as_str() {
+        "stdin" => PromptDelivery::Stdin,
+        "env" | "env_only" | "envonly" => PromptDelivery::EnvOnly,
+        _ if s.to_ascii_lowercase().starts_with("flag") => {
+            let flag = s.split_once(':').map(|(_, f)| f.trim()).unwrap_or("-p");
+            PromptDelivery::Flag(flag.to_string())
+        }
+        _ => PromptDelivery::Positional,
+    }
+}
+
+/// Build the [`CustomLaunch`] config from a Custom agent's tool args.
+fn custom_launch(args: &Value) -> CustomLaunch {
+    CustomLaunch {
+        interactive: args
+            .get("interactive")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        prompt: opt_str(args, "prompt")
+            .map(parse_prompt_delivery)
+            .unwrap_or_default(),
+    }
 }
 
 /// Dispatch a `tools/call`. `Ok(text)` becomes a success result; `Err(msg)`
@@ -327,7 +361,10 @@ pub fn call(eng: &Engine, ws: &str, name: &str, args: &Value) -> Result<String, 
             let name = req_str(args, "name")?;
             let command = req_str(args, "command")?;
             let extra = str_vec(args, "args");
-            let w = eng.add_workflow(ws, name, command, extra).map_err(map)?;
+            let agent = opt_str(args, "agent").map(str::to_string);
+            let w = eng
+                .add_workflow(ws, name, command, extra, agent)
+                .map_err(map)?;
             Ok(to_text(&w))
         }
         "workflow_update" => {
@@ -335,8 +372,14 @@ pub fn call(eng: &Engine, ws: &str, name: &str, args: &Value) -> Result<String, 
             let name = opt_str(args, "name");
             let command = opt_str(args, "command");
             let extra = args.get("args").map(|_| str_vec(args, "args"));
+            // `agent: ""` clears the override; absence leaves it untouched.
+            let agent = args.get("agent").map(|_| {
+                opt_str(args, "agent")
+                    .map(str::to_string)
+                    .filter(|s| !s.is_empty())
+            });
             let w = eng
-                .update_workflow(ws, id, name, command, extra)
+                .update_workflow(ws, id, name, command, extra, agent)
                 .map_err(map)?;
             Ok(to_text(&w))
         }
@@ -354,8 +397,9 @@ pub fn call(eng: &Engine, ws: &str, name: &str, args: &Value) -> Result<String, 
             let workflow_id = req_str(args, "workflow_id")?;
             let spec = schedule_spec(args)?;
             let wake = args.get("wake").and_then(Value::as_bool).unwrap_or(false);
+            let agent = opt_str(args, "agent").map(str::to_string);
             let s = eng
-                .add_schedule(ws, name, spec, workflow_id, wake)
+                .add_schedule(ws, name, spec, workflow_id, agent, wake)
                 .map_err(map)?;
             Ok(to_text(&s))
         }
@@ -495,9 +539,11 @@ pub fn list_global() -> Value {
                 "type": "object",
                 "properties": {
                     "id": {"type": "string"},
-                    "kind": {"type": "string", "description": "Backend kind (claudecode). Default claudecode."},
+                    "kind": {"type": "string", "enum": ["claudecode", "codex", "custom"], "description": "Backend kind. Default claudecode. `custom` runs an arbitrary command."},
                     "name": {"type": "string"},
-                    "command": {"type": "string", "description": "Launch command (default per kind)."}
+                    "command": {"type": "string", "description": "Launch command (default per kind; required for custom)."},
+                    "interactive": {"type": "boolean", "description": "custom only: run in an interactive tmux session (resumable) vs detached headless. Default true."},
+                    "prompt": {"type": "string", "description": "custom only: how the prompt is delivered — `positional` (default), `stdin`, `env`, or `flag:<flag>` (e.g. flag:-p)."}
                 },
                 "required": ["id"]
             }),
@@ -611,12 +657,14 @@ pub fn call_global(eng: &mut Engine, name: &str, args: &Value) -> Result<String,
             let id = req_str(args, "id")?;
             let kind = AgentKind::parse(opt_str(args, "kind").unwrap_or("claudecode"))
                 .ok_or_else(|| "unknown agent kind".to_string())?;
+            let custom = (kind == AgentKind::Custom).then(|| custom_launch(args));
             let a = eng
                 .add_agent(
                     id,
                     opt_str(args, "name").unwrap_or(""),
                     kind,
                     opt_str(args, "command").unwrap_or(""),
+                    custom,
                 )
                 .map_err(map)?;
             Ok(format!("added agent '{}' → {}", a.id, a.command))

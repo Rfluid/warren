@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS workflows (
     name        TEXT NOT NULL,
     command     TEXT NOT NULL,
     args        TEXT NOT NULL DEFAULT '[]',
+    agent_ref   TEXT,
     created_at  INTEGER NOT NULL,
     updated_at  INTEGER NOT NULL
 );
@@ -62,6 +63,7 @@ CREATE TABLE IF NOT EXISTS schedules (
     name        TEXT NOT NULL,
     spec        TEXT NOT NULL,
     workflow_id TEXT NOT NULL,
+    agent_ref   TEXT,
     enabled     INTEGER NOT NULL DEFAULT 1,
     wake        INTEGER NOT NULL DEFAULT 0,
     last_run    INTEGER,
@@ -112,6 +114,10 @@ impl WorkspaceStore {
         // Migration for DBs created before `feedback` existed (F11). Ignored if
         // the column is already present.
         let _ = conn.execute("ALTER TABLE approvals ADD COLUMN feedback TEXT", []);
+        // Migration: per-workflow / per-schedule agent override. Ignored once the
+        // column exists.
+        let _ = conn.execute("ALTER TABLE workflows ADD COLUMN agent_ref TEXT", []);
+        let _ = conn.execute("ALTER TABLE schedules ADD COLUMN agent_ref TEXT", []);
         // Migration: pre-workflows schedules carried an inline prompt. Extract
         // each into a workflow and rewrite the table to reference it.
         migrate_legacy_schedules(&conn)?;
@@ -386,15 +392,16 @@ impl WorkspaceStore {
 
     pub fn upsert_workflow(&self, w: &Workflow) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO workflows (id,name,command,args,created_at,updated_at)
-             VALUES (?1,?2,?3,?4,?5,?6)
+            "INSERT INTO workflows (id,name,command,args,agent_ref,created_at,updated_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7)
              ON CONFLICT(id) DO UPDATE SET
-               name=?2, command=?3, args=?4, updated_at=?6",
+               name=?2, command=?3, args=?4, agent_ref=?5, updated_at=?7",
             params![
                 w.id,
                 w.name,
                 w.command,
                 serde_json::to_string(&w.args)?,
+                w.agent_ref,
                 w.created_at,
                 w.updated_at,
             ],
@@ -443,15 +450,16 @@ impl WorkspaceStore {
 
     pub fn upsert_schedule(&self, s: &Schedule) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO schedules (id,name,spec,workflow_id,enabled,wake,last_run,created_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8)
+            "INSERT INTO schedules (id,name,spec,workflow_id,agent_ref,enabled,wake,last_run,created_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
              ON CONFLICT(id) DO UPDATE SET
-               name=?2, spec=?3, workflow_id=?4, enabled=?5, wake=?6, last_run=?7",
+               name=?2, spec=?3, workflow_id=?4, agent_ref=?5, enabled=?6, wake=?7, last_run=?8",
             params![
                 s.id,
                 s.name,
                 serde_json::to_string(&s.spec)?,
                 s.workflow_id,
+                s.agent_ref,
                 s.enabled as i64,
                 s.wake as i64,
                 s.last_run,
@@ -605,13 +613,14 @@ impl WorkspaceStore {
         }
         for w in read_json::<Workflow>(&dir.join("workflows.json"))? {
             tx.execute(
-                "INSERT INTO workflows (id,name,command,args,created_at,updated_at)
-                 VALUES (?1,?2,?3,?4,?5,?6)",
+                "INSERT INTO workflows (id,name,command,args,agent_ref,created_at,updated_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7)",
                 params![
                     w.id,
                     w.name,
                     w.command,
                     serde_json::to_string(&w.args)?,
+                    w.agent_ref,
                     w.created_at,
                     w.updated_at
                 ],
@@ -640,13 +649,14 @@ impl WorkspaceStore {
                 }
             };
             tx.execute(
-                "INSERT INTO schedules (id,name,spec,workflow_id,enabled,wake,last_run,created_at)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+                "INSERT INTO schedules (id,name,spec,workflow_id,agent_ref,enabled,wake,last_run,created_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
                 params![
                     v["id"].as_str().unwrap_or_default(),
                     name,
                     v["spec"].to_string(),
                     workflow_id,
+                    v.get("agent_ref").and_then(|x| x.as_str()),
                     v["enabled"].as_bool().unwrap_or(true) as i64,
                     v["wake"].as_bool().unwrap_or(false) as i64,
                     v["last_run"].as_i64(),
@@ -691,6 +701,7 @@ fn migrate_legacy_schedules(conn: &Connection) -> Result<()> {
             name        TEXT NOT NULL,
             spec        TEXT NOT NULL,
             workflow_id TEXT NOT NULL,
+            agent_ref   TEXT,
             enabled     INTEGER NOT NULL DEFAULT 1,
             wake        INTEGER NOT NULL DEFAULT 0,
             last_run    INTEGER,
@@ -822,6 +833,8 @@ fn row_to_schedule(r: &rusqlite::Row, ws: &WorkspaceId) -> rusqlite::Result<Sche
         spec: serde_json::from_str::<ScheduleSpec>(&spec_str)
             .unwrap_or(ScheduleSpec::EveryMinutes { minutes: 60 }),
         workflow_id: r.get("workflow_id")?,
+        // `agent_ref` may be absent on a DB created before the column existed.
+        agent_ref: r.get::<_, Option<String>>("agent_ref").unwrap_or(None),
         enabled: r.get::<_, i64>("enabled")? != 0,
         wake: r.get::<_, i64>("wake").unwrap_or(0) != 0,
         last_run: r.get("last_run")?,
@@ -837,6 +850,8 @@ fn row_to_workflow(r: &rusqlite::Row, ws: &WorkspaceId) -> rusqlite::Result<Work
         command: r.get("command")?,
         args: serde_json::from_str(&r.get::<_, String>("args").unwrap_or_else(|_| "[]".into()))
             .unwrap_or_default(),
+        // `agent_ref` may be absent on a DB created before the column existed.
+        agent_ref: r.get::<_, Option<String>>("agent_ref").unwrap_or(None),
         created_at: r.get("created_at")?,
         updated_at: r.get::<_, Option<i64>>("updated_at")?.unwrap_or(0),
     })

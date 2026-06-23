@@ -24,7 +24,15 @@ use gpui::{
 use selectable_text::sel;
 use state::{AppState, Cadence, DockerOp, Pane};
 use text_input::{register_keybindings, TextInput};
-use warren_types::{is_outward, AgentKind, ApprovalState, SensorKind, TaskState};
+use warren_types::{is_outward, AgentKind, ApprovalState, PromptDelivery, SensorKind, TaskState};
+
+/// Which form's agent override a pill picker writes to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AgentTarget {
+    WorkflowForm,
+    EditWorkflow,
+    ScheduleForm,
+}
 
 /// Compiled-in assets (icons). Keyed by the paths in [`AgentKind::icon`].
 struct Assets;
@@ -1219,17 +1227,20 @@ impl Warren {
                             })),
                     ),
             )
-            .child(muted("An agent is the backend warren launches in a workspace: which tool and how. Only Claude Code is supported today."))
+            .child(muted("An agent is the backend warren launches in a workspace: which tool and how. Claude Code, Codex, and Custom (any interactive or headless command) are supported."))
             .children(form_open.then(|| self.render_agent_form(cx)))
             .children(rows)
             .into_any_element()
     }
 
     fn render_agent_form(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        // Only one kind today; show it as a fixed, selected pill.
+        // One clickable pill per supported backend kind.
+        let current = self.state.agent_form_kind;
         let kind_pills = AgentKind::supported().iter().map(|k| {
-            let selected = *k == self.state.agent_form_kind;
+            let k = *k;
+            let selected = k == current;
             div()
+                .id(("ag-kind", k as usize))
                 .flex()
                 .flex_row()
                 .items_center()
@@ -1237,6 +1248,7 @@ impl Warren {
                 .px_3()
                 .py_1()
                 .rounded_md()
+                .cursor_pointer()
                 .border_1()
                 .border_color(rgb(if selected {
                     theme::ACCENT
@@ -1248,10 +1260,16 @@ impl Warren {
                 } else {
                     theme::PANEL
                 }))
-                .child(agent_icon(*k, 16.))
+                .hover(|s| s.bg(rgb(theme::PANEL_HOVER)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.state.agent_form_kind = k;
+                    cx.notify();
+                }))
+                .child(agent_icon(k, 16.))
                 .child(div().text_sm().child(k.label()))
         });
 
+        let is_custom = current == AgentKind::Custom;
         card()
             .child(section_title("Add agent"))
             .child(
@@ -1260,11 +1278,19 @@ impl Warren {
                     .flex_col()
                     .gap_1()
                     .child(faint("Backend"))
-                    .child(div().flex().flex_row().gap_2().children(kind_pills)),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .gap_2()
+                            .children(kind_pills),
+                    ),
             )
             .child(field("Id", &self.agent_id))
             .child(field("Name", &self.agent_name))
             .child(field("Command", &self.agent_command))
+            .children(is_custom.then(|| self.render_custom_launch_knobs(cx)))
             .child(
                 button("ag-create", "Create", theme::ACCENT, theme::ON_ACCENT).on_click(
                     cx.listener(|this, _, _, cx| {
@@ -1283,6 +1309,114 @@ impl Warren {
             )
     }
 
+    /// Launch knobs shown for a Custom agent: interactive vs headless, and how
+    /// the prompt is delivered. Writes `agent_form_interactive`/`agent_form_prompt`.
+    fn render_custom_launch_knobs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let interactive = self.state.agent_form_interactive;
+        let seg = |id: &'static str,
+                   label: &'static str,
+                   active: bool,
+                   set: bool,
+                   cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .px_3()
+                .py_1()
+                .rounded_md()
+                .cursor_pointer()
+                .text_sm()
+                .bg(rgb(if active { theme::ACCENT } else { theme::PANEL }))
+                .text_color(rgb(if active {
+                    theme::ON_ACCENT
+                } else {
+                    theme::MUTED
+                }))
+                .when(!active, |s| s.hover(|s| s.bg(rgb(theme::PANEL_HOVER))))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.state.agent_form_interactive = set;
+                    cx.notify();
+                }))
+                .child(label)
+        };
+
+        let cur = self.state.agent_form_prompt.clone();
+        let opts: [(&'static str, &'static str, PromptDelivery); 4] = [
+            ("pd-pos", "Positional", PromptDelivery::Positional),
+            ("pd-flag", "Flag (-p)", PromptDelivery::Flag("-p".into())),
+            ("pd-stdin", "Stdin", PromptDelivery::Stdin),
+            ("pd-env", "Env only", PromptDelivery::EnvOnly),
+        ];
+        let prompt_pills = opts
+            .into_iter()
+            .map(|(id, label, pd)| {
+                let active = std::mem::discriminant(&cur) == std::mem::discriminant(&pd);
+                div()
+                    .id(id)
+                    .px_3()
+                    .py_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .text_sm()
+                    .bg(rgb(if active { theme::ACCENT } else { theme::PANEL }))
+                    .text_color(rgb(if active {
+                        theme::ON_ACCENT
+                    } else {
+                        theme::MUTED
+                    }))
+                    .when(!active, |s| s.hover(|s| s.bg(rgb(theme::PANEL_HOVER))))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.state.agent_form_prompt = pd.clone();
+                        cx.notify();
+                    }))
+                    .child(label)
+            })
+            .collect::<Vec<_>>();
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(faint("Launch"))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap_1()
+                            .p(px(2.))
+                            .rounded_md()
+                            .bg(rgb(theme::PANEL))
+                            .border_1()
+                            .border_color(rgb(theme::BORDER))
+                            .child(seg("ag-interactive", "Interactive", interactive, true, cx))
+                            .child(seg("ag-headless", "Headless", !interactive, false, cx)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(faint("Prompt delivery"))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .gap_2()
+                            .children(prompt_pills),
+                    ),
+            )
+    }
+
     /// Inline editor for an agent's name + command, rendered under its card
     /// while it is being edited. The id and kind are immutable.
     fn render_agent_edit_form(
@@ -1291,6 +1425,11 @@ impl Warren {
         ix: usize,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let is_custom = self
+            .state
+            .agents
+            .iter()
+            .any(|a| a.id == id && a.kind == AgentKind::Custom);
         div()
             .flex()
             .flex_col()
@@ -1298,6 +1437,7 @@ impl Warren {
             .mt_1()
             .child(field("Name", &self.edit_agent_name))
             .child(field("Command", &self.edit_agent_command))
+            .children(is_custom.then(|| self.render_custom_launch_knobs(cx)))
             .child(
                 div()
                     .flex()
@@ -2037,6 +2177,7 @@ impl Warren {
                 let edit_name = w.name.clone();
                 let edit_cmd = w.command.clone();
                 let edit_args = w.args.join(" ");
+                let edit_agent = w.agent_ref.clone();
                 let rm_id = w.id.clone();
                 let armed = self.state.confirm_remove_workflow.as_deref() == Some(w.id.as_str());
                 let arm_id = w.id.clone();
@@ -2057,6 +2198,7 @@ impl Warren {
                             icon_ghost(("wf-edit", ix), "icons/pencil.svg", theme::ACCENT)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.state.editing_workflow_id = Some(edit_id.clone());
+                                    this.state.edit_wf_agent = edit_agent.clone();
                                     this.edit_wf_name
                                         .update(cx, |i, cx| i.set_content(edit_name.clone(), cx));
                                     this.edit_wf_command
@@ -2116,6 +2258,11 @@ impl Warren {
                             } else {
                                 Some(sel_chip(("wf-args", ix), w.args.join(" "), theme::MUTED))
                             })
+                            .children(
+                                w.agent_ref
+                                    .as_deref()
+                                    .map(|a| chip(format!("agent: {a}"), theme::ACCENT)),
+                            )
                             .child(div().flex_1())
                             .child(sel_faint(("wf-id", ix), w.id.clone())),
                     )
@@ -2179,6 +2326,11 @@ impl Warren {
             .child(field("Name", &self.wf_name))
             .child(field("Command", &self.wf_command))
             .child(field("Agent flags", &self.wf_args))
+            .child(self.render_agent_override_picker(
+                AgentTarget::WorkflowForm,
+                "Workspace default",
+                cx,
+            ))
             .child(
                 div()
                     .flex()
@@ -2217,6 +2369,11 @@ impl Warren {
             .child(field("Name", &self.edit_wf_name))
             .child(field("Command", &self.edit_wf_command))
             .child(field("Agent flags", &self.edit_wf_args))
+            .child(self.render_agent_override_picker(
+                AgentTarget::EditWorkflow,
+                "Workspace default",
+                cx,
+            ))
             .child(
                 div()
                     .flex()
@@ -2292,6 +2449,11 @@ impl Warren {
                             } else {
                                 None
                             })
+                            .children(
+                                s.agent_ref
+                                    .as_deref()
+                                    .map(|a| chip(format!("agent: {a}"), theme::ACCENT)),
+                            )
                             .child(div().flex_1())
                             .child(sel_faint(("sched-id", ix), s.id.clone())),
                     )
@@ -2299,6 +2461,7 @@ impl Warren {
                         ("sched-cmd", ix),
                         format!("▶ {}", self.state.workflow_name(&s.workflow_id)),
                     ))
+                    .child(self.render_schedule_agent_row(&s.id, s.agent_ref.as_deref(), ix, cx))
                     .child({
                         // Remove is two-step: the trash icon arms a confirmation
                         // (state.confirm_remove_schedule), which swaps in a
@@ -2444,6 +2607,11 @@ impl Warren {
             .child(section_title("New schedule"))
             .child(field("Name", &self.sched_name))
             .child(self.render_workflow_picker(cx))
+            .child(self.render_agent_override_picker(
+                AgentTarget::ScheduleForm,
+                "Workflow's agent",
+                cx,
+            ))
             .child(self.render_cadence_picker(cx))
             .child(if every {
                 self.cadence_value_field("Run every", &self.sched_every, "minutes")
@@ -2491,6 +2659,177 @@ impl Warren {
                         )),
                     ),
             )
+    }
+
+    /// Agent-override picker for the workflow/schedule forms. The first pill is
+    /// the inherit default (None); the rest are one per registered agent. Writes
+    /// the chosen `Option<agent id>` to the form field named by `target`.
+    fn render_agent_override_picker(
+        &self,
+        target: AgentTarget,
+        default_label: &'static str,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let selected = match target {
+            AgentTarget::WorkflowForm => self.state.wf_form_agent.clone(),
+            AgentTarget::EditWorkflow => self.state.edit_wf_agent.clone(),
+            AgentTarget::ScheduleForm => self.state.schedule_agent.clone(),
+        };
+
+        let set = move |this: &mut Self, value: Option<String>| match target {
+            AgentTarget::WorkflowForm => this.state.wf_form_agent = value,
+            AgentTarget::EditWorkflow => this.state.edit_wf_agent = value,
+            AgentTarget::ScheduleForm => this.state.schedule_agent = value,
+        };
+
+        let pill = |id: ElementId,
+                    label: AnyElement,
+                    active: bool,
+                    icon: Option<AnyElement>,
+                    cx: &mut Context<Self>,
+                    on_pick: Option<String>| {
+            div()
+                .id(id)
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_1()
+                .rounded_md()
+                .cursor_pointer()
+                .border_1()
+                .border_color(rgb(if active { theme::ACCENT } else { theme::BORDER }))
+                .bg(rgb(if active {
+                    theme::PANEL_HOVER
+                } else {
+                    theme::PANEL
+                }))
+                .hover(|s| s.bg(rgb(theme::PANEL_HOVER)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    set(this, on_pick.clone());
+                    cx.notify();
+                }))
+                .children(icon)
+                .child(label)
+        };
+
+        let mut pills: Vec<AnyElement> = Vec::new();
+        pills.push(
+            pill(
+                ("agov-default", 0usize).into(),
+                div().text_sm().child(default_label).into_any_element(),
+                selected.is_none(),
+                None,
+                cx,
+                None,
+            )
+            .into_any_element(),
+        );
+        for (ix, a) in self.state.agents.iter().enumerate() {
+            let active = selected.as_deref() == Some(a.id.as_str());
+            pills.push(
+                pill(
+                    ("agov", ix + 1).into(),
+                    div()
+                        .text_sm()
+                        .child(a.display_name.clone())
+                        .into_any_element(),
+                    active,
+                    Some(agent_icon(a.kind, 16.).into_any_element()),
+                    cx,
+                    Some(a.id.clone()),
+                )
+                .into_any_element(),
+            );
+        }
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(faint("Agent"))
+            .child(div().flex().flex_row().flex_wrap().gap_2().children(pills))
+    }
+
+    /// Inline agent-override picker on a schedule row: picking a pill persists
+    /// the change immediately via [`AppState::set_schedule_agent`]. The first
+    /// pill clears the override (run with the workflow's agent).
+    fn render_schedule_agent_row(
+        &self,
+        sched_id: &str,
+        agent_ref: Option<&str>,
+        ix: usize,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let mut pills: Vec<AnyElement> = Vec::new();
+        let cell = |id: ElementId,
+                    label: AnyElement,
+                    icon: Option<AnyElement>,
+                    active: bool,
+                    sched: String,
+                    value: Option<String>,
+                    cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .px_2()
+                .py(px(2.))
+                .rounded_md()
+                .cursor_pointer()
+                .border_1()
+                .border_color(rgb(if active { theme::ACCENT } else { theme::BORDER }))
+                .bg(rgb(if active {
+                    theme::PANEL_HOVER
+                } else {
+                    theme::PANEL
+                }))
+                .hover(|s| s.bg(rgb(theme::PANEL_HOVER)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.state.set_schedule_agent(sched.clone(), value.clone());
+                    cx.notify();
+                }))
+                .children(icon)
+                .child(div().text_xs().child(label))
+        };
+        pills.push(
+            cell(
+                ("sched-ag-def", ix).into(),
+                div().child("workflow's agent").into_any_element(),
+                None,
+                agent_ref.is_none(),
+                sched_id.to_string(),
+                None,
+                cx,
+            )
+            .into_any_element(),
+        );
+        for (ai, a) in self.state.agents.iter().enumerate() {
+            let active = agent_ref == Some(a.id.as_str());
+            pills.push(
+                cell(
+                    ("sched-ag", ix * 100 + ai).into(),
+                    div().child(a.display_name.clone()).into_any_element(),
+                    Some(agent_icon(a.kind, 14.).into_any_element()),
+                    active,
+                    sched_id.to_string(),
+                    Some(a.id.clone()),
+                    cx,
+                )
+                .into_any_element(),
+            );
+        }
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .flex_wrap()
+            .gap_1()
+            .child(faint("agent"))
+            .children(pills)
     }
 
     /// Workflow chooser for the schedule form: one selectable pill per workflow.
