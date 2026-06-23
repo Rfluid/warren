@@ -1,11 +1,12 @@
 ---
 title: "Warren — read-only selectable text (GPUI)"
 status: current
-version: 0.1.0
-last_updated: 2026-06-20
-last_verified: 2026-06-20
+version: 0.2.0
+last_updated: 2026-06-23
+last_verified: 2026-06-23
 source_refs:
   - path: crates/warren-ui/src/app/selectable_text.rs
+  - path: crates/warren-ui/src/app/markdown.rs
   - path: crates/warren-ui/src/app.rs
   - path: crates/warren-ui/src/app/text_input.rs
   - path: scripts/check-selectable-text.sh
@@ -91,9 +92,11 @@ and documented here so it is a choice, not a surprise.
 - A drag that **leaves** the element keeps extending (good), but selection is
   still bounded by that element's text — there is no cross-element selection
   merge (Zed's markdown does this; we do not need it yet).
-- No rich runs / no markdown styling — it is one inherited text style. If we
-  add a real markdown renderer, it should reuse this selection machinery the
-  way Zed layers selection over `RichText`.
+- Inline **style runs** (bold/italic/code/links) are supported via
+  `sel_styled` — the markdown renderer (`app/markdown.rs`) paints them as
+  highlight runs over a single selectable block, the way Zed layers selection
+  over `RichText`. Gaps inherit the surrounding text style. Selection is still
+  per-block (one text layout per markdown block; no cross-block merge).
 
 ## The rule (and how to apply it)
 
@@ -103,6 +106,7 @@ only sanctioned place to construct GPUI's `StyledText` / `InteractiveText`.
 | You are rendering… | Use |
 |---|---|
 | Copyable read-only content (agent messages, reasons, summaries, ids, commands, details, errors) | `sel(id, text)` — or the styled twins `sel_muted(id, text)` / `sel_faint(id, text)` |
+| Copyable markdown prose (Feed brief bodies) | `markdown::render(..)`, which builds blocks from `sel` / `sel_styled(id, text, runs)` |
 | An editable field (forms, the prompt/draft editor) | `TextInput::new` / `TextInput::multiline` (see `text_input.rs`) |
 | Static chrome (section titles, button labels, fixed captions) | a bare `.child("…")` / `muted(..)` / `faint(..)` — selection adds nothing |
 
@@ -130,7 +134,8 @@ All user-facing copyable text in `app.rs` now routes through `sel*`:
 
 - **Workspaces** — sidebar name + `id · agent` meta; topbar name + `path · agent
   · remote` meta.
-- **Tasks** — title, id, detail.
+- **Tasks** — title, id, and detail rendered as markdown (`app/markdown.rs`),
+  collapsed at block boundaries with a see-more toggle.
 - **Schedules** — name, id, period/spec chip (`sel_chip`), and the `$ command`
   prompt.
 - **Agents** — display name, the `id · kind · command` line.
@@ -139,6 +144,13 @@ All user-facing copyable text in `app.rs` now routes through `sel*`:
 - **Doctor** — check title, id, detail, and the agent-prompt copy block.
 - **Git sync** — the `git status` output.
 - **Talk to warren** — the workspace folder path and launch command.
+- **Workflows** — name, args chip, id, plus the agent prompt rendered as
+  markdown (`app/markdown.rs`), collapsed at block boundaries with a see-more
+  toggle.
+- **Feed** — brief title/tags/id, plus the body rendered as markdown
+  (`app/markdown.rs`: headings, lists, code, quotes, rules, and inline
+  bold/italic/code/strike/links), collapsed at block boundaries with a
+  see-more toggle.
 - **Status bar** — the footer status line (also where errors surface).
 
 New content surfaces should follow the table above. Static chrome (section

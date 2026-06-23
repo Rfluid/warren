@@ -120,6 +120,8 @@ pub struct AppState {
     pub confirm_remove_brief: Option<String>,
     pub schedules: Vec<Schedule>,
     pub workflows: Vec<Workflow>,
+    /// Workflow ids whose prompt is shown in full (default: truncated + toggle).
+    pub expanded_workflows: HashSet<String>,
     pub sensors: Vec<SensorBinding>,
     /// Wrapped upstream MCP servers (the proxy gate) for the selected workspace.
     pub mcp_servers: Vec<McpServer>,
@@ -212,6 +214,7 @@ impl AppState {
             confirm_remove_brief: None,
             schedules: Vec::new(),
             workflows: Vec::new(),
+            expanded_workflows: HashSet::new(),
             sensors: Vec::new(),
             mcp_servers: Vec::new(),
             doctor_report: None,
@@ -452,6 +455,13 @@ impl AppState {
     pub fn toggle_task_expanded(&mut self, id: String) {
         if !self.expanded_tasks.remove(&id) {
             self.expanded_tasks.insert(id);
+        }
+    }
+
+    /// Flip a workflow's prompt between truncated and full text. Pure view state.
+    pub fn toggle_workflow_expanded(&mut self, id: String) {
+        if !self.expanded_workflows.remove(&id) {
+            self.expanded_workflows.insert(id);
         }
     }
 

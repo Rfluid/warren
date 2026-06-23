@@ -7,6 +7,7 @@
 //! (Approvals / Tasks / Schedules / Sensors / Sync & Health), and a status bar.
 
 mod format;
+mod markdown;
 mod selectable_text;
 mod state;
 mod text_input;
@@ -1719,12 +1720,14 @@ impl Warren {
                         .into_any_element(),
                 );
 
-                // Detail truncates by default; a borderless chevron beside the
-                // id toggles full text (task id in `expanded_tasks`). Short
-                // details show whole, no chevron.
+                // Detail renders as markdown, collapsed by default; a borderless
+                // chevron beside the id toggles full text (task id in
+                // `expanded_tasks`). Short details show whole, no chevron.
                 const DETAIL_LIMIT: usize = 180;
-                let long = t.detail.chars().count() > DETAIL_LIMIT;
                 let expanded = self.state.expanded_tasks.contains(&t.id);
+                let detail_md = (!t.detail.is_empty())
+                    .then(|| markdown::render(ix, &t.detail, expanded, DETAIL_LIMIT));
+                let long = detail_md.as_ref().is_some_and(|m| m.has_more);
 
                 let mut head: Vec<AnyElement> = vec![
                     chip(format!("{:?}", t.state), theme::task_state_color(t.state))
@@ -1757,14 +1760,8 @@ impl Warren {
                     );
                 }
 
-                let detail = (!t.detail.is_empty()).then(|| {
-                    let body = if long && !expanded {
-                        format::truncate(&t.detail, DETAIL_LIMIT)
-                    } else {
-                        t.detail.clone()
-                    };
-                    sel_muted(("task-detail", ix), body)
-                });
+                let detail =
+                    detail_md.map(|m| div().flex().flex_col().gap_2().children(m.elements));
 
                 card()
                     .child(
@@ -2043,11 +2040,13 @@ impl Warren {
                     head.push(faint(format::ago(b.created_at)).into_any_element());
                     head.push(sel_faint(("brief-id", ix), b.id.clone()).into_any_element());
 
-                    // Body truncates by default; a chevron toggles full text.
+                    // Body renders as markdown; collapsed by default with a
+                    // chevron that toggles full text. Truncation is block-granular
+                    // (see `markdown::render`) so it never cuts mid-syntax.
                     const BODY_LIMIT: usize = 240;
-                    let long = b.body.chars().count() > BODY_LIMIT;
                     let expanded = self.state.expanded_briefs.contains(&b.id);
-                    if long {
+                    let body = markdown::render(ix, &b.body, expanded, BODY_LIMIT);
+                    if body.has_more {
                         let id = b.id.clone();
                         head.push(
                             icon_plain(
@@ -2066,11 +2065,6 @@ impl Warren {
                             .into_any_element(),
                         );
                     }
-                    let body_text = if long && !expanded {
-                        format::truncate(&b.body, BODY_LIMIT)
-                    } else {
-                        b.body.clone()
-                    };
 
                     // Actions: mark read/unread toggle + two-step delete.
                     let read_id = b.id.clone();
@@ -2130,7 +2124,7 @@ impl Warren {
                                 .gap_2()
                                 .children(head),
                         )
-                        .child(sel_muted(("brief-body", ix), body_text))
+                        .child(div().flex().flex_col().gap_2().children(body.elements))
                         .child(actions)
                 })
                 .collect::<Vec<_>>();
@@ -2241,6 +2235,28 @@ impl Warren {
                         ),
                     );
                 }
+                // Prompt renders as markdown, collapsed by default; a chevron
+                // beside the id toggles full text (workflow id in
+                // `expanded_workflows`).
+                const PROMPT_LIMIT: usize = 160;
+                let expanded = self.state.expanded_workflows.contains(&w.id);
+                let prompt_md = markdown::render(ix, &w.command, expanded, PROMPT_LIMIT);
+                let chevron = prompt_md.has_more.then(|| {
+                    let id = w.id.clone();
+                    icon_plain(
+                        ("wf-expand", ix),
+                        if expanded {
+                            "icons/chevron-up.svg"
+                        } else {
+                            "icons/chevron-down.svg"
+                        },
+                        theme::MUTED,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.state.toggle_workflow_expanded(id.clone());
+                        cx.notify();
+                    }))
+                });
                 card()
                     .child(
                         div()
@@ -2264,12 +2280,10 @@ impl Warren {
                                     .map(|a| chip(format!("agent: {a}"), theme::ACCENT)),
                             )
                             .child(div().flex_1())
-                            .child(sel_faint(("wf-id", ix), w.id.clone())),
+                            .child(sel_faint(("wf-id", ix), w.id.clone()))
+                            .children(chevron),
                     )
-                    .child(sel_muted(
-                        ("wf-cmd", ix),
-                        format!("$ {}", format::truncate(&w.command, 160)),
-                    ))
+                    .child(div().flex().flex_col().gap_2().children(prompt_md.elements))
                     .child(buttons)
                     .into_any_element()
             })

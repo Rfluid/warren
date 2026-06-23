@@ -1,0 +1,534 @@
+//! Minimal CommonMark → GPUI renderer for read-only prose (Feed brief bodies).
+//!
+//! ## Why hand-rolled
+//! Zed renders markdown in `crates/markdown` by parsing with `pulldown-cmark`
+//! into a flat event stream, then walking it to build a tree of GPUI elements,
+//! painting inline styles as *highlight runs* over one text layout per block so
+//! selection spans the styled text. That crate is wired into Zed-internal
+//! `ui`/`theme`/`language` crates, so it can't be vendored against the published
+//! `gpui` crate. This module reproduces the shape Zed uses — pulldown-cmark
+//! events → block tree → elements, inline styles as runs over a selectable
+//! block — but only the subset prose briefs need (headings, paragraphs, lists,
+//! code, quotes, rules, and inline bold/italic/code/strike/links).
+//!
+//! ## See-more
+//! [`render`] truncates at **block boundaries** (never mid-syntax) when
+//! collapsed, so a half-open `**` or list marker never leaks. The caller owns
+//! the expanded/collapsed bit (Feed keeps it in `expanded_briefs`); we just
+//! report `has_more` so it knows whether to draw the toggle.
+
+use std::ops::Range;
+
+use gpui::AnyElement;
+use gpui::{
+    div, px, rgb, FontStyle, FontWeight, HighlightStyle, Hsla, IntoElement, ParentElement,
+    SharedString, StrikethroughStyle, Styled, UnderlineStyle,
+};
+use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag};
+
+use super::selectable_text::{sel, sel_styled};
+use super::theme;
+
+/// A run of text plus the inline style spans painted over it (byte ranges into
+/// the text). Gaps inherit the surrounding element's text style.
+#[derive(Clone, Default)]
+struct Inline {
+    text: String,
+    runs: Vec<(Range<usize>, HighlightStyle)>,
+}
+
+/// One parsed block. Mirrors the handful of CommonMark block kinds a brief uses.
+#[derive(Clone)]
+enum Block {
+    Heading {
+        level: u8,
+        inline: Inline,
+    },
+    Paragraph(Inline),
+    Code(String),
+    Quote(Vec<Block>),
+    List {
+        ordered: bool,
+        start: u64,
+        items: Vec<Vec<Block>>,
+    },
+    Rule,
+}
+
+/// Result of [`render`]: ready-to-mount block elements plus whether collapsing
+/// hides anything (so the caller can decide to draw a see-more toggle).
+pub struct Rendered {
+    pub elements: Vec<AnyElement>,
+    pub has_more: bool,
+}
+
+/// Parse `source` as CommonMark and render it to GPUI elements.
+///
+/// `seed` namespaces the element ids (use the list index so two briefs don't
+/// collide). When `!expanded`, only the leading blocks that fit `collapse_limit`
+/// plaintext chars are rendered; `has_more` is set from the *full* length so the
+/// toggle stays put across expand/collapse.
+pub fn render(seed: usize, source: &str, expanded: bool, collapse_limit: usize) -> Rendered {
+    let blocks = parse(source);
+    let total: usize = blocks.iter().map(Block::text_len).sum();
+    let has_more = total > collapse_limit;
+
+    let shown = if expanded || !has_more {
+        blocks
+    } else {
+        collapse(blocks, collapse_limit)
+    };
+
+    let mut id = 0usize;
+    let elements = shown
+        .iter()
+        .map(|b| render_block(seed, &mut id, b))
+        .collect();
+    Rendered { elements, has_more }
+}
+
+// ── parsing ──────────────────────────────────────────────────────────────────
+
+fn parse(source: &str) -> Vec<Block> {
+    let opts = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let events: Vec<Event> = Parser::new_ext(source, opts).collect();
+    let mut i = 0;
+    collect_blocks(&events, &mut i, true)
+}
+
+/// Read sibling blocks until the parent container's `End` (which it consumes and
+/// returns on). At the top level (`top`), a stray `End` is just skipped. Nested
+/// containers (lists, quotes, items) recurse, each consuming its own matching
+/// `End`, so the only `End` this loop sees at its top is its parent's.
+fn collect_blocks(ev: &[Event], i: &mut usize, top: bool) -> Vec<Block> {
+    let mut out = Vec::new();
+    while *i < ev.len() {
+        match &ev[*i] {
+            Event::Start(tag) => match tag {
+                Tag::Paragraph => {
+                    *i += 1;
+                    out.push(Block::Paragraph(collect_inline(ev, i)));
+                }
+                Tag::Heading { level, .. } => {
+                    let level = heading_level(*level);
+                    *i += 1;
+                    out.push(Block::Heading {
+                        level,
+                        inline: collect_inline(ev, i),
+                    });
+                }
+                Tag::CodeBlock(_) => {
+                    *i += 1;
+                    out.push(Block::Code(collect_code(ev, i)));
+                }
+                Tag::BlockQuote(_) => {
+                    *i += 1;
+                    out.push(Block::Quote(collect_blocks(ev, i, false)));
+                }
+                Tag::List(start) => {
+                    let ordered = start.is_some();
+                    let start = start.unwrap_or(1);
+                    *i += 1;
+                    out.push(Block::List {
+                        ordered,
+                        start,
+                        items: collect_items(ev, i),
+                    });
+                }
+                // Unknown container (table, html block, …): drain and drop so its
+                // `End` doesn't terminate us early.
+                _ => {
+                    *i += 1;
+                    let _ = collect_blocks(ev, i, false);
+                }
+            },
+            Event::End(_) => {
+                *i += 1;
+                if !top {
+                    return out;
+                }
+            }
+            Event::Rule => {
+                *i += 1;
+                out.push(Block::Rule);
+            }
+            // Loose text/code outside a paragraph (rare): wrap as a paragraph.
+            Event::Text(_) | Event::Code(_) => {
+                out.push(Block::Paragraph(collect_inline_loose(ev, i)));
+            }
+            _ => *i += 1,
+        }
+    }
+    out
+}
+
+/// List items: each `Start(Item)` opens a block sequence closed by `End(Item)`;
+/// returns when the list's own `End` arrives (consumed).
+fn collect_items(ev: &[Event], i: &mut usize) -> Vec<Vec<Block>> {
+    let mut items = Vec::new();
+    while *i < ev.len() {
+        match &ev[*i] {
+            Event::Start(Tag::Item) => {
+                *i += 1;
+                items.push(collect_blocks(ev, i, false));
+            }
+            Event::End(_) => {
+                *i += 1; // End(List)
+                break;
+            }
+            _ => *i += 1,
+        }
+    }
+    items
+}
+
+/// Concatenate the verbatim text of a fenced/indented code block until its `End`.
+fn collect_code(ev: &[Event], i: &mut usize) -> String {
+    let mut s = String::new();
+    while *i < ev.len() {
+        match &ev[*i] {
+            Event::Text(t) => {
+                s.push_str(t);
+                *i += 1;
+            }
+            Event::End(_) => {
+                *i += 1;
+                break;
+            }
+            _ => *i += 1,
+        }
+    }
+    while s.ends_with('\n') {
+        s.pop();
+    }
+    s
+}
+
+/// Inline content of a paragraph/heading: walk to the container's `End`,
+/// accumulating text and pushing a style run per styled segment.
+fn collect_inline(ev: &[Event], i: &mut usize) -> Inline {
+    let mut inl = Inline::default();
+    // Stack of active inline styles; the closing `End` for each pops one.
+    let mut stack: Vec<Sty> = Vec::new();
+    while *i < ev.len() {
+        let e = &ev[*i];
+        *i += 1;
+        match e {
+            Event::Start(tag) => stack.push(classify(tag)),
+            Event::End(_) => {
+                if stack.pop().is_none() {
+                    break; // the container's own End
+                }
+            }
+            Event::Text(t) | Event::Html(t) | Event::InlineHtml(t) => {
+                inl.push(t, active_style(&stack))
+            }
+            Event::Code(t) => inl.push(t, Some(code_run())),
+            Event::SoftBreak => inl.push(" ", None),
+            Event::HardBreak => inl.push("\n", None),
+            Event::TaskListMarker(done) => inl.push(if *done { "✓ " } else { "○ " }, None),
+            _ => {}
+        }
+    }
+    inl
+}
+
+/// Like [`collect_inline`] but for loose inline text that has no opening block
+/// `Start` — stops at the first `End` or block-level `Start`.
+fn collect_inline_loose(ev: &[Event], i: &mut usize) -> Inline {
+    let mut inl = Inline::default();
+    while *i < ev.len() {
+        match &ev[*i] {
+            Event::Text(t) | Event::Html(t) | Event::InlineHtml(t) => {
+                inl.push(t, None);
+                *i += 1;
+            }
+            Event::Code(t) => {
+                inl.push(t, Some(code_run()));
+                *i += 1;
+            }
+            Event::SoftBreak | Event::HardBreak => {
+                inl.push(" ", None);
+                *i += 1;
+            }
+            _ => break,
+        }
+    }
+    inl
+}
+
+/// Inline style kinds tracked on the active-style stack.
+#[derive(Clone, Copy, PartialEq)]
+enum Sty {
+    Bold,
+    Italic,
+    Strike,
+    Link,
+    Other,
+}
+
+fn classify(tag: &Tag) -> Sty {
+    match tag {
+        Tag::Strong => Sty::Bold,
+        Tag::Emphasis => Sty::Italic,
+        Tag::Strikethrough => Sty::Strike,
+        Tag::Link { .. } => Sty::Link,
+        _ => Sty::Other,
+    }
+}
+
+fn heading_level(l: HeadingLevel) -> u8 {
+    match l {
+        HeadingLevel::H1 => 1,
+        HeadingLevel::H2 => 2,
+        HeadingLevel::H3 => 3,
+        HeadingLevel::H4 => 4,
+        HeadingLevel::H5 => 5,
+        HeadingLevel::H6 => 6,
+    }
+}
+
+impl Inline {
+    /// Append `s`; if `style` is set, record a run covering exactly that segment.
+    fn push(&mut self, s: &str, style: Option<HighlightStyle>) {
+        if s.is_empty() {
+            return;
+        }
+        let start = self.text.len();
+        self.text.push_str(s);
+        if let Some(style) = style {
+            self.runs.push((start..self.text.len(), style));
+        }
+    }
+
+    fn char_len(&self) -> usize {
+        self.text.chars().count()
+    }
+
+    /// Truncate to `max` chars with an ellipsis, clamping/dropping runs that fall
+    /// past the cut (used only when one block alone overflows the collapse budget).
+    fn truncated(&self, max: usize) -> Inline {
+        if self.char_len() <= max {
+            return self.clone();
+        }
+        let cut = self
+            .text
+            .char_indices()
+            .nth(max.saturating_sub(1))
+            .map(|(b, _)| b)
+            .unwrap_or(self.text.len());
+        let mut text: String = self.text[..cut].to_string();
+        let runs = self
+            .runs
+            .iter()
+            .filter(|(r, _)| r.start < cut)
+            .map(|(r, s)| (r.start..r.end.min(cut), *s))
+            .collect();
+        text.push('…');
+        Inline { text, runs }
+    }
+}
+
+// ── inline styles (resolved against the inherited text color) ─────────────────
+
+fn hsla(c: u32) -> Hsla {
+    rgb(c).into()
+}
+
+/// Combine the active stack into one highlight (leaving `color: None` so plain
+/// runs keep the parent's color). Returns `None` when nothing is active.
+fn active_style(stack: &[Sty]) -> Option<HighlightStyle> {
+    let any = |k: Sty| stack.contains(&k);
+    let (bold, italic, strike, link) = (
+        any(Sty::Bold),
+        any(Sty::Italic),
+        any(Sty::Strike),
+        any(Sty::Link),
+    );
+    if !(bold || italic || strike || link) {
+        return None;
+    }
+    let mut h = HighlightStyle::default();
+    if bold {
+        h.font_weight = Some(FontWeight::BOLD);
+    }
+    if italic {
+        h.font_style = Some(FontStyle::Italic);
+    }
+    if strike {
+        h.strikethrough = Some(StrikethroughStyle {
+            thickness: px(1.),
+            color: None,
+        });
+    }
+    if link {
+        h.color = Some(hsla(theme::ACCENT));
+        h.underline = Some(UnderlineStyle {
+            thickness: px(1.),
+            color: Some(hsla(theme::ACCENT)),
+            wavy: false,
+        });
+    }
+    Some(h)
+}
+
+/// Inline `code` run: a subtle chip behind the glyphs (GPUI can't swap font
+/// family per run, so background + tint carries the "code" affordance).
+fn code_run() -> HighlightStyle {
+    HighlightStyle {
+        background_color: Some(hsla(theme::PANEL_HOVER)),
+        color: Some(hsla(theme::GATE)),
+        ..Default::default()
+    }
+}
+
+// ── see-more (block-granular) ─────────────────────────────────────────────────
+
+impl Block {
+    /// Plaintext length in chars (the see-more budget unit).
+    fn text_len(&self) -> usize {
+        match self {
+            Block::Heading { inline, .. } | Block::Paragraph(inline) => inline.char_len(),
+            Block::Code(s) => s.chars().count(),
+            Block::Quote(bs) => bs.iter().map(Block::text_len).sum(),
+            Block::List { items, .. } => items.iter().flatten().map(Block::text_len).sum(),
+            Block::Rule => 0,
+        }
+    }
+}
+
+/// Keep leading whole blocks until `limit` plaintext chars are used. If the very
+/// first block alone overflows, truncate its inline text rather than show nothing.
+fn collapse(blocks: Vec<Block>, limit: usize) -> Vec<Block> {
+    let mut out = Vec::new();
+    let mut used = 0usize;
+    for b in blocks {
+        let len = b.text_len();
+        if out.is_empty() && len > limit {
+            out.push(match b {
+                Block::Paragraph(inl) => Block::Paragraph(inl.truncated(limit)),
+                Block::Heading { level, inline } => Block::Heading {
+                    level,
+                    inline: inline.truncated(limit),
+                },
+                other => other,
+            });
+            break;
+        }
+        if !out.is_empty() && used + len > limit {
+            break;
+        }
+        used += len;
+        out.push(b);
+    }
+    out
+}
+
+// ── rendering ─────────────────────────────────────────────────────────────────
+
+/// Next unique element id for a selectable run within this brief's body.
+fn next_id(seed: usize, id: &mut usize) -> (&'static str, usize) {
+    let n = *id;
+    *id += 1;
+    ("md", seed.wrapping_mul(4096).wrapping_add(n))
+}
+
+fn render_block(seed: usize, id: &mut usize, block: &Block) -> AnyElement {
+    match block {
+        Block::Heading { level, inline } => {
+            let base = div()
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(theme::TEXT));
+            let styled = match level {
+                1 => base.text_xl(),
+                2 => base.text_lg(),
+                3 => base.text_base(),
+                _ => base.text_sm(),
+            };
+            styled.child(inline_el(seed, id, inline)).into_any_element()
+        }
+        Block::Paragraph(inline) => div()
+            .text_sm()
+            .text_color(rgb(theme::TEXT))
+            .child(inline_el(seed, id, inline))
+            .into_any_element(),
+        Block::Code(code) => div()
+            .p_2()
+            .rounded_md()
+            .bg(rgb(theme::SURFACE))
+            .border_1()
+            .border_color(rgb(theme::BORDER))
+            .text_xs()
+            .text_color(rgb(theme::TEXT))
+            .font_family("monospace")
+            .child(sel(next_id(seed, id), code.clone()))
+            .into_any_element(),
+        Block::Quote(inner) => {
+            let children: Vec<AnyElement> =
+                inner.iter().map(|b| render_block(seed, id, b)).collect();
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .pl_3()
+                .border_l_2()
+                .border_color(rgb(theme::BORDER))
+                .text_color(rgb(theme::MUTED))
+                .children(children)
+                .into_any_element()
+        }
+        Block::List {
+            ordered,
+            start,
+            items,
+        } => {
+            let rows: Vec<AnyElement> = items
+                .iter()
+                .enumerate()
+                .map(|(n, item)| {
+                    let marker = if *ordered {
+                        format!("{}.", start + n as u64)
+                    } else {
+                        "•".to_string()
+                    };
+                    let body: Vec<AnyElement> =
+                        item.iter().map(|b| render_block(seed, id, b)).collect();
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap_2()
+                        .child(
+                            div()
+                                .min_w(px(16.))
+                                .text_sm()
+                                .text_color(rgb(theme::MUTED))
+                                .child(marker),
+                        )
+                        .child(div().flex_1().flex().flex_col().gap_1().children(body))
+                        .into_any_element()
+                })
+                .collect();
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .children(rows)
+                .into_any_element()
+        }
+        Block::Rule => div()
+            .h(px(1.))
+            .my_1()
+            .bg(rgb(theme::BORDER))
+            .into_any_element(),
+    }
+}
+
+/// A selectable text run for one inline block, with its style highlights.
+fn inline_el(seed: usize, id: &mut usize, inline: &Inline) -> AnyElement {
+    let text: SharedString = inline.text.clone().into();
+    if inline.runs.is_empty() {
+        sel(next_id(seed, id), text).into_any_element()
+    } else {
+        sel_styled(next_id(seed, id), text, inline.runs.clone()).into_any_element()
+    }
+}

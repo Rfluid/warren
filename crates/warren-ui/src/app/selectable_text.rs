@@ -43,8 +43,8 @@ use std::rc::Rc;
 
 use gpui::{
     fill, point, rgba, App, Bounds, ClipboardItem, CursorStyle, DispatchPhase, Element, ElementId,
-    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, SharedString,
+    GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement,
+    LayoutId, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, SharedString,
     StyledText, TextLayout, Window,
 };
 
@@ -93,6 +93,26 @@ impl SelectableText {
             id: id.into(),
             text: text.clone(),
             inner: StyledText::new(text),
+        }
+    }
+
+    /// Like [`new`](Self::new) but paints inline style runs (bold, italic,
+    /// code, links…) over the text. Used by the markdown renderer to style a
+    /// whole block as one selectable text layout — the same shape Zed uses, so
+    /// drag-select + copy still spans the styled runs. Each `(range, style)`
+    /// indexes byte offsets into `text`; gaps inherit the parent text style.
+    /// `with_highlights` resolves the runs against that inherited style at
+    /// layout time, so callers leave `color: None` to keep the default color.
+    pub fn with_runs(
+        id: impl Into<ElementId>,
+        text: impl Into<SharedString>,
+        highlights: Vec<(Range<usize>, HighlightStyle)>,
+    ) -> Self {
+        let text = text.into();
+        SelectableText {
+            id: id.into(),
+            text: text.clone(),
+            inner: StyledText::new(text).with_highlights(highlights),
         }
     }
 
@@ -294,4 +314,14 @@ impl Element for SelectableText {
 /// `.child("…")`.
 pub fn sel(id: impl Into<ElementId>, text: impl Into<SharedString>) -> SelectableText {
     SelectableText::new(id, text)
+}
+
+/// A selectable run carrying inline style highlights. The markdown renderer
+/// (`super::markdown`) is the canonical caller — see [`SelectableText::with_runs`].
+pub fn sel_styled(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    highlights: Vec<(Range<usize>, HighlightStyle)>,
+) -> SelectableText {
+    SelectableText::with_runs(id, text, highlights)
 }

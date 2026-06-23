@@ -14,7 +14,7 @@ path = "src/main.rs"
 # The real desktop app (GPUI). Default on. Build the text fallback dashboard
 # with `--no-default-features` (no GPU/display/font stack required).
 default = ["desktop"]
-desktop = ["dep:gpui"]
+desktop = ["dep:gpui", "dep:pulldown-cmark"]
 
 [dependencies]
 warren-types = { path = "../warren-types" }
@@ -25,6 +25,10 @@ serde_json.workspace = true
 # crate still builds a text fallback where a GPU/display stack is unavailable
 # (`--no-default-features`). See docs/engineering/architecture.md (UI = thin client over core).
 gpui = { workspace = true, optional = true }
+# CommonMark parser for rendering markdown brief bodies in the Feed pane (see
+# src/app/markdown.rs). Optional, tied to the `desktop` feature — only the GPUI
+# render path uses it; the text dashboard never parses markdown.
+pulldown-cmark = { workspace = true, optional = true }
 
 # ── Desktop bundle (cargo-packager) ─────────────────────────────────────────
 # Produces native installers that register Warren as a desktop app:

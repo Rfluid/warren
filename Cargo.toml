@@ -32,3 +32,7 @@ tracing-subscriber = "0.3"
 # git patches). Behind warren-ui's default `desktop` feature; the text dashboard
 # builds with `--no-default-features`. Needs edition-2024 rustc (>= 1.85).
 gpui = "0.2.2"
+# CommonMark parser for the desktop UI's markdown rendering (brief bodies, etc.).
+# Pure-Rust, no_std-friendly, no system deps. Behind warren-ui's `desktop` feature
+# since only the GPUI render path consumes it.
+pulldown-cmark = { version = "0.12", default-features = false }
