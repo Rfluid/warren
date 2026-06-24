@@ -36,3 +36,8 @@ gpui = "0.2.2"
 # Pure-Rust, no_std-friendly, no system deps. Behind warren-ui's `desktop` feature
 # since only the GPUI render path consumes it.
 pulldown-cmark = { version = "0.12", default-features = false }
+# Semver parsing for the "newer release available?" check in the desktop UI.
+semver = { version = "1", features = ["serde"] }
+# Blocking HTTP client for the once-per-launch GitHub releases check. Tiny, no
+# tokio; the fetch runs on GPUI's background executor. Behind warren-ui's `desktop` feature.
+ureq = { version = "3", features = ["json"] }

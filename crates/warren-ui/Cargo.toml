@@ -14,13 +14,16 @@ path = "src/main.rs"
 # The real desktop app (GPUI). Default on. Build the text fallback dashboard
 # with `--no-default-features` (no GPU/display/font stack required).
 default = ["desktop"]
-desktop = ["dep:gpui", "dep:pulldown-cmark"]
+desktop = ["dep:gpui", "dep:pulldown-cmark", "dep:semver", "dep:ureq", "dep:serde"]
 
 [dependencies]
 warren-types = { path = "../warren-types" }
 warren-core = { path = "../warren-core" }
 anyhow.workspace = true
 serde_json.workspace = true
+# serde derive for the update-check JSON envelope (src/updater.rs). Optional,
+# tied to `desktop` — only the GPUI app runs the release check.
+serde = { workspace = true, optional = true }
 # GPUI (Zed's GPU UI framework), pinned at the workspace root. Optional so the
 # crate still builds a text fallback where a GPU/display stack is unavailable
 # (`--no-default-features`). See docs/engineering/architecture.md (UI = thin client over core).
@@ -29,6 +32,11 @@ gpui = { workspace = true, optional = true }
 # src/app/markdown.rs). Optional, tied to the `desktop` feature — only the GPUI
 # render path uses it; the text dashboard never parses markdown.
 pulldown-cmark = { workspace = true, optional = true }
+# Update check (src/updater.rs): compare CARGO_PKG_VERSION against the latest
+# GitHub release and surface an "Update available" chip in the header. Both
+# optional + tied to `desktop` — only the GPUI app renders the chip.
+semver = { workspace = true, optional = true }
+ureq = { workspace = true, optional = true }
 
 # ── Desktop bundle (cargo-packager) ─────────────────────────────────────────
 # Produces native installers that register Warren as a desktop app:

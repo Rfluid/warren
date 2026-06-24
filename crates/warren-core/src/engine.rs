@@ -43,6 +43,23 @@ impl Engine {
         &self.registry
     }
 
+    // ---- update chip (desktop app) -------------------------------------
+
+    /// The version last dismissed via the desktop update chip, if any.
+    pub fn update_dismissed_version(&self) -> Option<String> {
+        self.registry.update_state().dismissed_version.clone()
+    }
+
+    /// Whether the user muted the update chip entirely (skips the network check).
+    pub fn update_dismiss_all(&self) -> bool {
+        self.registry.update_state().dismiss_all
+    }
+
+    /// Persist a per-version dismissal of the update chip.
+    pub fn dismiss_update(&mut self, version: &str) -> Result<()> {
+        self.registry.dismiss_update(version)
+    }
+
     // ---- workspaces (F1/F2) --------------------------------------------
 
     pub fn add_workspace(

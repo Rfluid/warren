@@ -664,6 +664,22 @@ pub struct ApprovalPolicy {
     pub default: ApprovalDecision,
 }
 
+/// Machine-local state for the desktop app's "Update available" header chip.
+/// Lives in `registry.json` (not git-synced) — a dismissal is per-machine, like
+/// the rest of the registry. The chip re-appears for any release newer than the
+/// dismissed one; `dismiss_all` mutes it (and the network check) entirely.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct UpdateState {
+    /// The last release version dismissed via the chip's `×`, as a bare semver
+    /// string ("0.1.18"). A newer release re-shows the chip. `None` = never
+    /// dismissed.
+    pub dismissed_version: Option<String>,
+    /// Master switch. When true the chip never renders and the background
+    /// release check is skipped (no GitHub request fires). Off by default.
+    pub dismiss_all: bool,
+}
+
 impl Default for ApprovalPolicy {
     /// The two-class default: internal work auto-runs, outward sends gate.
     /// Note the outward rules are advisory only — [`is_outward`] is enforced

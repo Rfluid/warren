@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use warren_types::{
-    Agent, AgentKind, ApprovalPolicy, CustomLaunch, McpServer, SensorBinding, Workspace, WrapPolicy,
+    Agent, AgentKind, ApprovalPolicy, CustomLaunch, McpServer, SensorBinding, UpdateState,
+    Workspace, WrapPolicy,
 };
 
 use crate::error::{Error, Result};
@@ -21,6 +22,9 @@ struct RegistryFile {
     workspaces: Vec<Workspace>,
     #[serde(default)]
     agents: Vec<Agent>,
+    /// Desktop-app update-chip state (per-machine). See [`UpdateState`].
+    #[serde(default)]
+    update: UpdateState,
 }
 
 /// The machine-local registry of workspaces.
@@ -494,6 +498,20 @@ impl Registry {
             is_default: false,
             custom: None,
         })
+    }
+
+    // ---- update chip (desktop app) -------------------------------------
+
+    /// The desktop app's update-chip state (dismissals + master mute).
+    pub fn update_state(&self) -> &UpdateState {
+        &self.file.update
+    }
+
+    /// Persist the version dismissed via the update chip's `×`. A release newer
+    /// than `version` re-shows the chip (the UI compares semver).
+    pub fn dismiss_update(&mut self, version: &str) -> Result<()> {
+        self.file.update.dismissed_version = Some(version.to_string());
+        self.save()
     }
 
     /// Open the durable store for a workspace.

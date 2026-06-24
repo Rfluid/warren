@@ -1083,6 +1083,40 @@ impl AppState {
         }
     }
 
+    // ---- update chip (header) ------------------------------------------
+
+    /// Whether the user muted the update chip entirely (skips the GitHub check).
+    pub fn update_dismiss_all(&self) -> bool {
+        self.engine.update_dismiss_all()
+    }
+
+    /// The release version last dismissed via the chip's `×`, if any.
+    pub fn update_dismissed_version(&self) -> Option<String> {
+        self.engine.update_dismissed_version()
+    }
+
+    /// Persist a per-version dismissal of the update chip.
+    pub fn dismiss_update(&mut self, version: &str) {
+        if let Err(e) = self.engine.dismiss_update(version) {
+            self.fail(format!("could not save dismissal: {e}"));
+        }
+    }
+
+    /// Open a URL in the user's default browser (used by the update chip).
+    pub fn open_url(&mut self, url: &str) {
+        let opener = if cfg!(target_os = "macos") {
+            "open"
+        } else if cfg!(target_os = "windows") {
+            "explorer"
+        } else {
+            "xdg-open"
+        };
+        match std::process::Command::new(opener).arg(url).spawn() {
+            Ok(_) => self.note(format!("Opened {url}")),
+            Err(e) => self.fail(format!("could not open browser (`{opener}`): {e}")),
+        }
+    }
+
     // ---- wrapped MCP servers (the proxy gate) --------------------------
 
     /// Register an upstream MCP server and (optionally) classify its gated tools.

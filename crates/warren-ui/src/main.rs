@@ -14,6 +14,8 @@
 mod app;
 #[cfg(not(feature = "desktop"))]
 mod text_dashboard;
+#[cfg(feature = "desktop")]
+mod updater;
 
 fn main() -> anyhow::Result<()> {
     #[cfg(feature = "desktop")]
