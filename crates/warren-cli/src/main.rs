@@ -341,6 +341,21 @@ enum QueueCmd {
         #[arg(long)]
         reason: Option<String>,
     },
+    /// Revise a pending request in place (draft / payload / reason). Stays
+    /// pending — this does not approve it.
+    Edit {
+        workspace: String,
+        id: String,
+        /// Replace the draft text (outward sends).
+        #[arg(long)]
+        draft: Option<String>,
+        /// Replace the JSON payload.
+        #[arg(long)]
+        payload: Option<String>,
+        /// Replace the rationale.
+        #[arg(long)]
+        reason: Option<String>,
+    },
     /// Approve a pending request → fires the actuator (F4).
     Approve {
         workspace: String,
@@ -1370,6 +1385,20 @@ fn queue(eng: &Engine, c: QueueCmd) -> Result<()> {
                     println!("forbidden by policy: {}", r.actuator);
                 }
             }
+        }
+        QueueCmd::Edit {
+            workspace,
+            id,
+            draft,
+            payload,
+            reason,
+        } => {
+            let payload = payload
+                .map(|p| serde_json::from_str(&p))
+                .transpose()
+                .map_err(|e| anyhow::anyhow!("invalid --payload JSON: {e}"))?;
+            let a = eng.edit_approval(&workspace, &id, draft, payload, reason)?;
+            println!("edited {} (still {:?})", a.id, a.state);
         }
         QueueCmd::Approve {
             workspace,

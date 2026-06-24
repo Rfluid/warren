@@ -428,6 +428,20 @@ impl AppState {
         });
     }
 
+    /// Persist an edited draft on a pending request *without* approving it. The
+    /// request stays pending; the human can approve or reject it later.
+    pub fn save_draft_edit(&mut self, id: String, draft: String) {
+        let ws = match self.require_ws() {
+            Ok(w) => w,
+            Err(e) => return self.fail(e),
+        };
+        self.editing_draft_id = None;
+        self.act(move |eng| {
+            let a = eng.edit_approval(&ws, &id, Some(draft), None, None)?;
+            Ok(format!("Saved draft for {} (still pending)", a.id))
+        });
+    }
+
     pub fn reject(&mut self, id: String) {
         self.reject_with(id, None)
     }

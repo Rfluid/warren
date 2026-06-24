@@ -2,8 +2,8 @@
 title: "warren-mcp — the agent's tool surface"
 status: current
 version: 0.1.0
-last_updated: 2026-06-21
-last_verified: 2026-06-21
+last_updated: 2026-06-24
+last_verified: 2026-06-24
 source_refs:
   - path: crates/warren-mcp/src/main.rs
   - path: crates/warren-mcp/src/tools.rs
@@ -78,6 +78,7 @@ workspaces — the permission boundary holds by construction.
 | `feed_delete` (id) | Permanently delete a brief. Irreversible. |
 | `queue_list` (only_pending?, limit?, offset?) | **Read** the approval queue. |
 | `queue_show` (id) | One approval request. |
+| `queue_edit` (id, draft?, payload?, reason?) | **Revise** a still-pending request in place. Stays pending — not an approve, sends nothing. Actuator/state not editable. |
 | `schedule_list` | List schedules. |
 | `schedule_add` (name, command, every_minutes? \| daily_at?) | Add a schedule. |
 | `schedule_remove` (id) | Remove a schedule. |
@@ -92,6 +93,8 @@ workspaces — the permission boundary holds by construction.
 
 - **No `queue_approve` / `queue_reject`.** Approving is the human's job. An agent
   that could approve its own proposals would defeat the entire approval queue.
+  (The agent *may* `queue_edit` a pending request — revising a draft keeps it
+  pending and still needs a human, so it is not a gate bypass.)
 - **No cross-workspace access**, no workspace/agent management, no direct git
   sync or docker control, no `tick`/`run`. Those stay on the human surfaces
   (CLI/UI) — except **global mode** (below) deliberately exposes cross-workspace

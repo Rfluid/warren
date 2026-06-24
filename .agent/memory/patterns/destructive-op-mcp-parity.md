@@ -4,12 +4,13 @@ type: pattern
 title: Internal destructive ops belong on MCP too; only outward acts are barred from the agent
 status: current
 version: 0.1.0
-last_updated: 2026-06-18
-last_verified: 2026-06-18
+last_updated: 2026-06-24
+last_verified: 2026-06-24
 discovered: 2026-06-18
 source_task: 2026-06-18-002-add-ui-delete-task-across-surfaces
 source_refs:
   - path: crates/warren-mcp/src/tools.rs
+  - path: crates/warren-core/src/approval.rs
   - path: .agent/context/conventions.md
 owner: "@rfluid"
 confidence: high
@@ -32,7 +33,14 @@ needs a justified code/doc comment per conventions. Knowing the real line
 (outward-act vs internal) avoids both over-restricting the agent and
 under-protecting the human gate.
 
+Even operating *on the approval queue itself* can be MCP-safe. `queue_edit`
+(2026-06-24) lets the agent revise a still-**Pending** request's draft/payload/
+reason: it never changes state or actuator, so the request still needs a human
+→ no gate bypass. The dividing line is "does it decide / fire the act", not
+"does it touch the queue". (Keep the actuator field immutable on edit, or the
+trust class via `decide` could shift.)
+
 ## How to apply
 New op destructive? Ask: does it send on a wire / approve-reject / cross
 workspaces? If no → expose on MCP like any other (precedent: `schedule_remove`,
-`task_delete`). If yes → omit from MCP and justify in code + docs.
+`task_delete`, `queue_edit`). If yes → omit from MCP and justify in code + docs.

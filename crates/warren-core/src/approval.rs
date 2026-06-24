@@ -180,6 +180,42 @@ pub fn approve(
     Ok(result)
 }
 
+/// Revise a still-**Pending** request in place: replace any of `draft`,
+/// `payload`, or `reason`; the rest are left untouched (`None` = leave as-is).
+///
+/// The actuator and state are deliberately *not* editable: changing the actuator
+/// would change the trust classification ([`decide`]), and the request stays
+/// `Pending` so it still needs a human decision. Editing therefore never bypasses
+/// the gate — which is why the agent (MCP) is allowed to call it (invariant 2).
+pub fn edit(
+    store: &WorkspaceStore,
+    id: &str,
+    draft: Option<String>,
+    payload: Option<serde_json::Value>,
+    reason: Option<String>,
+) -> Result<ApprovalRequest> {
+    let mut req = store
+        .get_approval(id)?
+        .ok_or_else(|| Error::ApprovalNotFound(id.to_string()))?;
+    if req.state != ApprovalState::Pending {
+        return Err(Error::ApprovalNotPending(
+            id.to_string(),
+            format!("{:?}", req.state),
+        ));
+    }
+    if let Some(d) = draft {
+        req.draft = Some(d);
+    }
+    if let Some(p) = payload {
+        req.payload = p;
+    }
+    if let Some(r) = reason {
+        req.reason = Some(r);
+    }
+    store.upsert_approval(&req)?;
+    Ok(req)
+}
+
 /// Human rejects a pending request → state becomes `Rejected` (kept as a record).
 /// `feedback` (optional) is surfaced back to the agent so it can revise (F11).
 pub fn reject(store: &WorkspaceStore, id: &str, feedback: Option<String>) -> Result<()> {
@@ -254,5 +290,69 @@ mod tests {
             decide(&p, "git.commit", false),
             ApprovalDecision::RequireHuman
         );
+    }
+
+    /// Queue a pending request (an internal call with the per-task checkpoint on)
+    /// without firing anything.
+    fn pending_request(store: &WorkspaceStore) -> ApprovalRequest {
+        match propose(
+            store,
+            std::path::Path::new("."),
+            &ApprovalPolicy::default(),
+            &[],
+            Proposal::new("git.commit", serde_json::json!({"message": "wip"}))
+                .draft("hi")
+                .task_auto(false),
+        )
+        .unwrap()
+        {
+            Proposed::Pending(r) => r,
+            other => panic!("expected pending, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn edit_revises_pending_in_place_and_keeps_pending() {
+        let repo = tempfile::tempdir().unwrap();
+        let store = WorkspaceStore::open(&"work".to_string(), repo.path()).unwrap();
+        let req = pending_request(&store);
+
+        let edited = edit(
+            &store,
+            &req.id,
+            Some("revised".into()),
+            Some(serde_json::json!({"message": "done"})),
+            Some("because".into()),
+        )
+        .unwrap();
+
+        assert_eq!(edited.state, ApprovalState::Pending);
+        assert_eq!(edited.draft.as_deref(), Some("revised"));
+        assert_eq!(edited.payload["message"], "done");
+        assert_eq!(edited.reason.as_deref(), Some("because"));
+
+        // Persisted, and omitted fields are left untouched.
+        let again = edit(&store, &req.id, None, None, None).unwrap();
+        assert_eq!(again.draft.as_deref(), Some("revised"));
+        assert_eq!(again.reason.as_deref(), Some("because"));
+    }
+
+    #[test]
+    fn edit_rejects_non_pending() {
+        let repo = tempfile::tempdir().unwrap();
+        let store = WorkspaceStore::open(&"work".to_string(), repo.path()).unwrap();
+        let req = pending_request(&store);
+        reject(&store, &req.id, None).unwrap();
+
+        let err = edit(&store, &req.id, Some("nope".into()), None, None).unwrap_err();
+        assert!(matches!(err, Error::ApprovalNotPending(_, _)));
+    }
+
+    #[test]
+    fn edit_unknown_id_errors() {
+        let repo = tempfile::tempdir().unwrap();
+        let store = WorkspaceStore::open(&"work".to_string(), repo.path()).unwrap();
+        let err = edit(&store, "apr-missing", None, None, None).unwrap_err();
+        assert!(matches!(err, Error::ApprovalNotFound(_)));
     }
 }

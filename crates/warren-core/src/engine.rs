@@ -313,6 +313,21 @@ impl Engine {
         )
     }
 
+    /// Revise a still-pending request in place (draft / payload / reason). The
+    /// request stays `Pending`, so the human gate is unchanged — this is not an
+    /// approve. Returns the updated request.
+    pub fn edit_approval(
+        &self,
+        ws: &str,
+        id: &str,
+        draft: Option<String>,
+        payload: Option<serde_json::Value>,
+        reason: Option<String>,
+    ) -> Result<warren_types::ApprovalRequest> {
+        let store = self.store(ws)?;
+        approval::edit(&store, id, draft, payload, reason)
+    }
+
     /// Reject a pending request. `feedback` (optional) is surfaced back to the
     /// agent so it can revise (F11).
     pub fn reject(&self, ws: &str, id: &str, feedback: Option<String>) -> Result<()> {

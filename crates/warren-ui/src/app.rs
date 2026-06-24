@@ -1548,6 +1548,16 @@ impl Warren {
                                 }))
                                 .into_any_element(),
                         );
+                        let save_id = a.id.clone();
+                        actions.push(
+                            button(("save-draft", ix), "Save", theme::ACCENT, theme::ON_ACCENT)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let text = this.draft_editor.read(cx).content();
+                                    this.state.save_draft_edit(save_id.clone(), text);
+                                    cx.notify();
+                                }))
+                                .into_any_element(),
+                        );
                         actions.push(
                             icon_ghost(("cancel-edit", ix), "icons/x.svg", theme::MUTED)
                                 .on_click(cx.listener(|this, _, _, cx| {

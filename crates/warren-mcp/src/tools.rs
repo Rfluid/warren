@@ -113,6 +113,18 @@ pub fn list() -> Value {
             "properties": {"id": {"type": "string"}},
             "required": ["id"]
         })),
+        tool("queue_edit",
+            "Revise a still-pending approval request in place: replace its draft, payload, and/or reason (omitted fields are left untouched). The request stays pending and still needs a human approval — this is NOT an approve and cannot send anything. The actuator and state are not editable.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "draft": {"type": "string", "description": "Replace the draft text (outward sends)."},
+                    "payload": {"type": "object", "description": "Replace the actuator payload."},
+                    "reason": {"type": "string", "description": "Replace the rationale."}
+                },
+                "required": ["id"]
+            })),
         tool("workflow_list", "List the workspace's workflows (named, reusable agent prompts).", json!({"type": "object", "properties": {}})),
         tool("workflow_add", "Create a workflow: a named agent prompt you can run any time or attach to a schedule.", json!({
             "type": "object",
@@ -360,6 +372,16 @@ pub fn call(eng: &Engine, ws: &str, name: &str, args: &Value) -> Result<String, 
         }
         "queue_show" => {
             let a = eng.get_approval(ws, req_str(args, "id")?).map_err(map)?;
+            Ok(to_text(&a))
+        }
+        "queue_edit" => {
+            let id = req_str(args, "id")?;
+            let draft = opt_str(args, "draft").map(str::to_string);
+            let payload = args.get("payload").cloned();
+            let reason = opt_str(args, "reason").map(str::to_string);
+            let a = eng
+                .edit_approval(ws, id, draft, payload, reason)
+                .map_err(map)?;
             Ok(to_text(&a))
         }
         "workflow_list" => Ok(to_text(&eng.list_workflows(ws).map_err(map)?)),

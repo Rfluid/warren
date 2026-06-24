@@ -2,8 +2,8 @@
 title: "CLI: warren queue"
 status: current
 version: 0.1.0
-last_updated: 2026-06-17
-last_verified: 2026-06-17
+last_updated: 2026-06-24
+last_verified: 2026-06-24
 source_refs:
   - path: crates/warren-cli/src/main.rs
   - path: crates/warren-core/src/approval.rs
@@ -84,6 +84,20 @@ the page doesn't cover the full set.
 ## `queue show <workspace> <id>`
 
 Full request as JSON (actuator, payload, draft, reason, state, source).
+
+## `queue edit <workspace> <id> [--draft <s>] [--payload <json>] [--reason <s>]`
+
+Revise a **pending** request in place — replace its draft, payload, and/or
+reason. Omitted flags leave that field untouched. The request stays pending;
+this is **not** an approve and sends nothing. The actuator and state are not
+editable (changing the actuator would change the trust class).
+
+```bash
+warren queue edit work apr_01HX… --draft "Hi boss, revised wording." --reason "tightened tone"
+```
+
+Editing while pending is allowed from the agent (MCP `queue_edit`) too, since it
+never bypasses the human gate — unlike approve/reject, which stay human-only.
 
 ## `queue approve <workspace> <id> [--draft <s>]`
 
