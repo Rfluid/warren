@@ -32,6 +32,7 @@ pub mod sensors;
 pub mod sessions;
 pub mod store;
 pub mod sync;
+pub mod toolpath;
 mod util;
 
 pub use engine::Engine;

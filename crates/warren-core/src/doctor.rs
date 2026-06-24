@@ -398,7 +398,7 @@ fn check_scope(ws: &Workspace) -> Vec<DoctorCheck> {
 fn check_upstream_on_path(ws: &Workspace) -> Vec<DoctorCheck> {
     let mut out = Vec::new();
     for s in &ws.mcp_servers {
-        let ok = command_resolves(&s.command);
+        let ok = crate::toolpath::command_resolves(&s.command);
         out.push(mk(
             &format!("mcp.upstream-on-path.{}", s.id),
             &format!("Upstream command for '{}' resolves", s.id),
@@ -509,18 +509,6 @@ fn check_integrations(ws: &Workspace, repo: &Path) -> Vec<DoctorCheck> {
 fn read_mcp_json(repo: &Path) -> Option<Value> {
     let data = std::fs::read_to_string(repo.join(".mcp.json")).ok()?;
     serde_json::from_str(&data).ok()
-}
-
-/// Does `cmd` resolve to an executable? Absolute/relative path → check it exists;
-/// bare name → search `$PATH`.
-fn command_resolves(cmd: &str) -> bool {
-    if cmd.contains('/') {
-        return Path::new(cmd).exists();
-    }
-    let Ok(path) = std::env::var("PATH") else {
-        return false;
-    };
-    std::env::split_paths(&path).any(|dir| dir.join(cmd).exists())
 }
 
 fn entrypoint_defaults(ws: &Workspace) -> Vec<(String, String)> {

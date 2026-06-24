@@ -28,6 +28,11 @@ const MAX_LINES: usize = 10_000;
 /// loaded from `.mcp.json`) so repo-relative `args`/`command` resolve.
 fn spawn(server: &McpServer) -> Result<Child> {
     let mut cmd = Command::new(&server.command);
+    // Augment PATH before applying `server.env`: a warren daemon launched from a
+    // GUI/login manager never sourced the user's shell rc, so a version-manager
+    // `node`/`npx` isn't on the inherited PATH (see `crate::toolpath`). An
+    // explicit PATH in `server.env` still wins, since `.envs` is applied after.
+    cmd.env("PATH", crate::toolpath::augmented_path());
     cmd.args(&server.args)
         .envs(&server.env)
         .stdin(Stdio::piped())
