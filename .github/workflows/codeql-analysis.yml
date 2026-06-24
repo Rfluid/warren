@@ -35,9 +35,13 @@ jobs:
               with:
                   languages: ${{ matrix.language }}
 
-            # NOTE: warren-ui (GPUI) builds here as part of the full workspace
-            # with no extra Linux system packages on the runner. Add GPUI
-            # pkg-config -dev deps here only if a future bump requires them.
+            # warren-ui (GPUI) links libxcb / libxkbcommon / libxkbcommon-x11
+            # on Linux; the runner ships only the runtime .so.N, so install the
+            # -dev packages the linker needs to build the full workspace.
+            - name: Install GPUI system dependencies
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
 
             - name: Build project
               run: cargo build --workspace --locked

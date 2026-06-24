@@ -30,10 +30,16 @@ jobs:
             - name: Cache cargo artifacts
               uses: Swatinem/rust-cache@v2
 
-            # NOTE: warren-ui links GPUI, but the x86_64-linux build needs no
-            # extra system packages on the ubuntu-latest runner. If a future
-            # GPUI bump starts requiring GTK / xkbcommon / xcb / fontconfig
-            # -dev via pkg-config, install them here.
+            # warren-ui links GPUI, which on x86_64-linux now resolves against
+            # libxcb / libxkbcommon / libxkbcommon-x11 at link time. The
+            # ubuntu-latest runner ships the runtime .so.N but not the -dev
+            # symlinks the linker needs, so install them explicitly. Add
+            # further GPUI deps (GTK / fontconfig -dev) here if a future bump
+            # starts requiring them via pkg-config.
+            - name: Install GPUI system dependencies
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
 
             - name: Check formatting
               run: cargo fmt --all --check
@@ -76,9 +82,14 @@ jobs:
             - name: Cache cargo artifacts
               uses: Swatinem/rust-cache@v2
 
-            # NOTE: warren-ui (GPUI) builds here as part of the full workspace
-            # with no extra Linux system packages on the runner. Add GPUI
-            # pkg-config -dev deps here only if a future bump requires them.
+            # warren-ui (GPUI) links libxcb / libxkbcommon / libxkbcommon-x11
+            # on Linux; install the -dev packages the runner lacks. macOS and
+            # Windows link their native windowing stacks and need nothing here.
+            - name: Install GPUI system dependencies (Linux)
+              if: runner.os == 'Linux'
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
 
             - name: Run tests
               run: cargo test --workspace --locked

@@ -57,14 +57,19 @@ jobs:
                   targets: ${{ matrix.target }}
 
             # The release ships three binaries: warren (CLI), warren-mcp, and
-            # warren-ui (GPUI desktop). The x86_64-linux GPUI build needs no
-            # extra system packages on the ubuntu-latest runner (proven by the
-            # full-workspace build in quality-and-security.yml). The aarch64
-            # cross build needs the GCC cross toolchain + linker config below;
-            # GPUI's arm64 cross link may additionally want the :arm64 GTK /
-            # xcb / fontconfig -dev variants — that target is marked
-            # experimental, so a cross-link failure here does not fail the
-            # release.
+            # warren-ui (GPUI desktop). The x86_64-linux GPUI build links
+            # libxcb / libxkbcommon / libxkbcommon-x11, whose -dev packages the
+            # ubuntu-latest runner lacks; install them below. The aarch64 cross
+            # build needs the GCC cross toolchain + linker config; GPUI's arm64
+            # cross link may additionally want the :arm64 xcb / xkbcommon -dev
+            # variants — that target is marked experimental, so a cross-link
+            # failure here does not fail the release.
+            - name: Install GPUI system dependencies (x86_64-linux)
+              if: matrix.target == 'x86_64-unknown-linux-gnu'
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+
             - name: Install aarch64 cross-compile toolchain
               if: matrix.target == 'aarch64-unknown-linux-gnu'
               run: |
