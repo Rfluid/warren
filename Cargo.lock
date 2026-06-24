@@ -6081,7 +6081,7 @@ dependencies = [
 
 [[package]]
 name = "warren-cli"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -6092,7 +6092,7 @@ dependencies = [
 
 [[package]]
 name = "warren-core"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "dirs 5.0.1",
@@ -6121,7 +6121,7 @@ dependencies = [
 
 [[package]]
 name = "warren-types"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -6129,7 +6129,7 @@ dependencies = [
 
 [[package]]
 name = "warren-ui"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "gpui",
