@@ -735,21 +735,6 @@ impl Engine {
         crate::sync::status(&self.repo(ws)?)
     }
 
-    // ---- docker (F2/F6) -------------------------------------------------
-
-    pub fn docker_up(&self, file: &Path) -> Result<()> {
-        crate::docker::up(file)
-    }
-    pub fn docker_down(&self, file: &Path) -> Result<()> {
-        crate::docker::down(file)
-    }
-    pub fn docker_restart(&self, file: &Path) -> Result<()> {
-        crate::docker::restart(file)
-    }
-    pub fn docker_status(&self, file: &Path) -> Result<String> {
-        crate::docker::status(file)
-    }
-
     // ---- integrations (the contract layer over docker) ------------------
 
     /// Discover every integration declared in the workspace
@@ -783,6 +768,24 @@ impl Engine {
         let repo = self.repo(ws)?;
         let i = crate::integration::load(&repo, id)?;
         crate::integration::restart(&repo, &i)
+    }
+
+    /// Suspend a bridge integration without removing its container
+    /// (`docker compose stop`); the live session survives for a cheap resume.
+    /// The soft counterpart to [`Self::integration_down`]. No-op for a direct one.
+    pub fn integration_stop(&self, ws: &str, id: &str) -> Result<()> {
+        let repo = self.repo(ws)?;
+        let i = crate::integration::load(&repo, id)?;
+        crate::integration::stop(&repo, &i)
+    }
+
+    /// Resume a previously-stopped bridge integration (`docker compose start`).
+    /// The soft counterpart to [`Self::integration_up`] (no recreate / re-wire).
+    /// No-op for a direct one.
+    pub fn integration_start(&self, ws: &str, id: &str) -> Result<()> {
+        let repo = self.repo(ws)?;
+        let i = crate::integration::load(&repo, id)?;
+        crate::integration::start(&repo, &i)
     }
 
     /// Two-layer health (container liveness + readiness probe) for one integration.

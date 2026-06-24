@@ -1,9 +1,9 @@
 ---
 title: "UI: the desktop app"
 status: current
-version: 0.2.0
-last_updated: 2026-06-21
-last_verified: 2026-06-21
+version: 0.3.0
+last_updated: 2026-06-24
+last_verified: 2026-06-24
 source_refs:
   - path: crates/warren-ui/src/app.rs
   - path: crates/warren-ui/src/app/state.rs
@@ -57,9 +57,10 @@ engine can't open, you get a clean error instead of a window-thread panic.
 | **Workflows** | Create / edit / delete **workflows** (named, reusable agent prompts) and **run** one on demand. Schedules reference these. |
 | **Schedules** | Add / remove schedules (each runs a workflow), pause/resume, **run now**, and **tick** the workspace to fire due ones. |
 | **MCP servers** | Register an upstream comms MCP (id + command + comma-separated gated tools), **remove** one; warren proxies it so reads observe within scope and act tools gate. Full args/env via the CLI. See [`../mcp-servers.md`](../mcp-servers.md). |
+| **Integrations** | Declared adapters over external services (`integrations/<id>/integration.toml`). **Spawn / stop / restart** and two-layer **health** (container liveness + readiness) per integration; a `bridge` supervises a docker compose, a `direct` one is a per-call MCP. See [`../integrations.md`](../integrations.md). |
 | **Doctor** | **Run doctor**; one row per workspace check with a **Fix** button for deterministic problems and a **copyable agent prompt** (Zed-style select+copy) for the rest. See [`../doctor.md`](../doctor.md). |
 | **Sensors** | Legacy read-only view of enum-based sensor bindings (superseded by MCP servers). |
-| **Sync & Health** | Git sync (commit / push / pull / status) and docker compose health (up / down / restart / status). |
+| **Sync & Health** | Git sync (commit / push / pull / status). |
 
 Everything here maps 1:1 to a CLI command group — see the
 [CLI reference](../README.md#cli-reference-per-command-group) for the exact

@@ -2,8 +2,8 @@
 title: Glossary
 status: current
 version: 0.1.0
-last_updated: 2026-06-16
-last_verified: 2026-06-17
+last_updated: 2026-06-24
+last_verified: 2026-06-24
 source_refs:
   - path: crates/warren-types/src/lib.rs
 owner: "@rfluid"
@@ -29,7 +29,7 @@ tags: [context, glossary]
   agent. Replaces the old "proposed task".
 - **Draft** — an outward message the brain composed; the human edits it, then
   approves to send on the wire.
-- **Bridge** — a docker-composed sidecar for an unofficial API (e.g. WhatsApp),
+- **Bridge** — a docker-composed integration for an unofficial API (e.g. WhatsApp),
   supervised (up/down/restart + health) by `warren-core`.
 - **Git-as-sync** — durable state lives in SQLite and is committed **as text**;
   git is the transport that syncs workspaces across devices. Only the memory

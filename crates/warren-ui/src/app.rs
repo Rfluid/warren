@@ -24,7 +24,7 @@ use gpui::{
 
 use crate::updater::{self, UpdateInfo};
 use selectable_text::sel;
-use state::{AppState, Cadence, DockerOp, Pane};
+use state::{AppState, Cadence, LifecycleOp, Pane};
 use text_input::{register_keybindings, TextInput};
 use warren_types::{is_outward, AgentKind, ApprovalState, PromptDelivery, SensorKind, TaskState};
 
@@ -272,9 +272,8 @@ struct Warren {
     sched_every: Entity<TextInput>,
     sched_daily: Entity<TextInput>,
 
-    // Bind-sensor form + docker compose path.
+    // Bind-sensor form.
     sensor_scope: Entity<TextInput>,
-    compose_path: Entity<TextInput>,
 
     // Add-MCP-server form.
     mcp_id: Entity<TextInput>,
@@ -358,7 +357,6 @@ impl Warren {
             sched_every: mk(cx, "minutes"),
             sched_daily: mk(cx, "HH:MM"),
             sensor_scope: mk(cx, "channel id / chat jid / JQL"),
-            compose_path: mk(cx, "/path/to/compose.yml"),
             mcp_id: mk(cx, "id (e.g. whatsapp)"),
             mcp_command: mk(cx, "launch command (e.g. whatsapp-mcp)"),
             mcp_tools: mk(cx, "gated tools, comma-sep (e.g. send_message)"),
@@ -629,6 +627,78 @@ impl Warren {
             .ok();
         })
         .detach();
+    }
+
+    /// Kick off an integration lifecycle op with the same visible feedback the
+    /// Refresh button gets: mark the op in-flight so its button shows a spinner
+    /// this frame, then run the (blocking) op from a spawned task with a small
+    /// floor so the spinner is perceptible. Re-clicks while busy are ignored.
+    fn start_integration_op(&mut self, op: LifecycleOp, id: String, cx: &mut Context<Self>) {
+        if self.state.inflight_integrations.contains_key(&id) {
+            return;
+        }
+        self.state.inflight_integrations.insert(id.clone(), op);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(400))
+                .await;
+            this.update(cx, |this, cx| {
+                this.state.integration_op(op, id.clone());
+                this.state.inflight_integrations.remove(&id);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// One integration lifecycle button with refresh-style in-flight feedback.
+    /// While an op runs on this integration, the active op's button swaps in a
+    /// spinner beside its label and the row's other buttons dim to inert — so
+    /// every press lands with immediate, unambiguous feedback (cf. the Refresh
+    /// button swapping its glyph for a spinner). `fill` is ignored when `ghosted`.
+    #[allow(clippy::too_many_arguments)]
+    fn int_button(
+        &self,
+        cx: &mut Context<Self>,
+        id: &str,
+        op: LifecycleOp,
+        label: &'static str,
+        ghosted: bool,
+        fill: u32,
+        fg: u32,
+        inflight: Option<LifecycleOp>,
+    ) -> AnyElement {
+        let elem = SharedString::from(format!("int-{}-{}", op.slug(), id));
+        let base = if ghosted {
+            ghost(elem, label, fg)
+        } else {
+            button(elem, label, fill, fg)
+        };
+        match inflight {
+            // This very op is running: keep the label, add a spinner, no click.
+            Some(running) if running == op => base
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .child(spinner(
+                    SharedString::from(format!("int-{}-{}-spin", op.slug(), id)),
+                    fg,
+                ))
+                .into_any_element(),
+            // Another op on this row is running: dim out and ignore clicks.
+            Some(_) => base.opacity(0.4).cursor_default().into_any_element(),
+            // Idle: wire the click through the spinner-aware launcher.
+            None => {
+                let id = id.to_string();
+                base.on_click(cx.listener(move |this, _, _, cx| {
+                    this.start_integration_op(op, id.clone(), cx);
+                }))
+                .into_any_element()
+            }
+        }
     }
 
     /// Whether the "Update available" header chip should render: there is
@@ -3265,68 +3335,75 @@ impl Warren {
                     let id = h.id.clone();
                     let dot = if h.healthy { theme::OK } else { theme::DANGER };
                     let is_bridge = h.kind == warren_types::IntegrationKind::Bridge;
+                    // Which op (if any) is mid-flight on this row, so its button
+                    // shows a spinner and the rest dim out.
+                    let inflight = self.state.inflight_integrations.get(&id).copied();
                     let mut controls = div().flex().flex_row().gap_2();
                     if is_bridge {
+                        // Up/Down create vs. remove the container; Start/Stop
+                        // resume vs. suspend it (keeping the live session).
                         controls = controls
-                            .child(
-                                button(
-                                    SharedString::from(format!("int-up-{id}")),
-                                    "Up",
-                                    theme::OK,
-                                    theme::ON_ACCENT,
-                                )
-                                .on_click({
-                                    let id = id.clone();
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.state.integration_op(DockerOp::Up, id.clone());
-                                        cx.notify();
-                                    })
-                                }),
-                            )
-                            .child(
-                                button(
-                                    SharedString::from(format!("int-down-{id}")),
-                                    "Down",
-                                    theme::DANGER,
-                                    theme::ON_ACCENT,
-                                )
-                                .on_click({
-                                    let id = id.clone();
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.state.integration_op(DockerOp::Down, id.clone());
-                                        cx.notify();
-                                    })
-                                }),
-                            )
-                            .child(
-                                ghost(
-                                    SharedString::from(format!("int-restart-{id}")),
-                                    "Restart",
-                                    theme::GATE,
-                                )
-                                .on_click({
-                                    let id = id.clone();
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.state.integration_op(DockerOp::Restart, id.clone());
-                                        cx.notify();
-                                    })
-                                }),
-                            );
+                            .child(self.int_button(
+                                cx,
+                                &id,
+                                LifecycleOp::Up,
+                                "Up",
+                                false,
+                                theme::OK,
+                                theme::ON_ACCENT,
+                                inflight,
+                            ))
+                            .child(self.int_button(
+                                cx,
+                                &id,
+                                LifecycleOp::Down,
+                                "Down",
+                                false,
+                                theme::DANGER,
+                                theme::ON_ACCENT,
+                                inflight,
+                            ))
+                            .child(self.int_button(
+                                cx,
+                                &id,
+                                LifecycleOp::Start,
+                                "Start",
+                                true,
+                                0,
+                                theme::OK,
+                                inflight,
+                            ))
+                            .child(self.int_button(
+                                cx,
+                                &id,
+                                LifecycleOp::Stop,
+                                "Stop",
+                                true,
+                                0,
+                                theme::GATE,
+                                inflight,
+                            ))
+                            .child(self.int_button(
+                                cx,
+                                &id,
+                                LifecycleOp::Restart,
+                                "Restart",
+                                true,
+                                0,
+                                theme::GATE,
+                                inflight,
+                            ));
                     }
-                    controls = controls.child(
-                        ghost(
-                            SharedString::from(format!("int-status-{id}")),
-                            "Probe",
-                            theme::TEXT,
-                        )
-                        .on_click({
-                            let id = id.clone();
-                            cx.listener(move |this, _, _, cx| {
-                                this.state.integration_op(DockerOp::Status, id.clone());
-                                cx.notify();
-                            })
-                        }),
-                    );
+                    controls = controls.child(self.int_button(
+                        cx,
+                        &id,
+                        LifecycleOp::Status,
+                        "Probe",
+                        true,
+                        0,
+                        theme::TEXT,
+                        inflight,
+                    ));
                     card()
                         .child(
                             div()
@@ -3690,55 +3767,6 @@ impl Warren {
                             )),
                     ),
             )
-            .child(section_title("Docker sidecar (e.g. WhatsApp bridge)"))
-            .child(
-                card()
-                    .child(field("Compose file", &self.compose_path))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .gap_2()
-                            .child(self.docker_btn("dk-up", "Up", DockerOp::Up, theme::OK, cx))
-                            .child(self.docker_btn(
-                                "dk-down",
-                                "Down",
-                                DockerOp::Down,
-                                theme::DANGER,
-                                cx,
-                            ))
-                            .child(self.docker_btn(
-                                "dk-restart",
-                                "Restart",
-                                DockerOp::Restart,
-                                theme::GATE,
-                                cx,
-                            ))
-                            .child(self.docker_btn(
-                                "dk-status",
-                                "Status",
-                                DockerOp::Status,
-                                theme::TEXT,
-                                cx,
-                            )),
-                    )
-                    .child(faint("status output appears in the status bar")),
-            )
-    }
-
-    fn docker_btn(
-        &self,
-        id: &'static str,
-        label: &'static str,
-        op: DockerOp,
-        color: u32,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        ghost(id, label, color).on_click(cx.listener(move |this, _, _, cx| {
-            let path = this.compose_path.read(cx).content();
-            this.state.docker(op, path);
-            cx.notify();
-        }))
     }
 
     // ---- Status bar -----------------------------------------------------

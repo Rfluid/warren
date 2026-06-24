@@ -2,8 +2,8 @@
 title: Warren user manuals
 status: current
 version: 0.1.0
-last_updated: 2026-06-19
-last_verified: 2026-06-19
+last_updated: 2026-06-24
+last_verified: 2026-06-24
 source_refs:
   - path: crates/warren-cli/src/main.rs
   - path: justfile
@@ -56,7 +56,6 @@ moment.
 | [cli/schedule.md](cli/schedule.md) | `warren schedule add\|list\|remove` (each runs a workflow) |
 | [cli/doctor.md](cli/doctor.md) | `warren doctor check\|fix` — workspace health + fixes. |
 | [cli/sync.md](cli/sync.md) | `warren sync commit\|push\|pull\|status` |
-| [cli/docker.md](cli/docker.md) | `warren docker up\|down\|restart\|status` |
 | [cli/run-and-tick.md](cli/run-and-tick.md) | `warren run`, `warren tick` |
 
 ## Desktop UI

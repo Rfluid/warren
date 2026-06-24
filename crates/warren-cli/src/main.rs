@@ -65,9 +65,6 @@ enum Command {
     /// Git sync (commit / push / pull / status).
     #[command(subcommand)]
     Sync(SyncCmd),
-    /// Supervise sidecar docker composes (e.g. the WhatsApp bridge).
-    #[command(subcommand)]
-    Docker(DockerCmd),
     /// Integrations: spawn + health-check declared adapters (integration.toml).
     #[command(subcommand)]
     Integration(IntegrationCmd),
@@ -491,14 +488,6 @@ enum SyncCmd {
 }
 
 #[derive(Subcommand)]
-enum DockerCmd {
-    Up { compose_file: String },
-    Down { compose_file: String },
-    Restart { compose_file: String },
-    Status { compose_file: String },
-}
-
-#[derive(Subcommand)]
 enum IntegrationCmd {
     /// List the workspace's integrations with kind + live health.
     List { workspace: String },
@@ -509,6 +498,11 @@ enum IntegrationCmd {
     Down { workspace: String, id: String },
     /// Restart a bridge integration.
     Restart { workspace: String, id: String },
+    /// Suspend a bridge (docker compose stop) without removing its container, so
+    /// its live session survives for a cheap `start`. No-op for a direct one.
+    Stop { workspace: String, id: String },
+    /// Resume a stopped bridge (docker compose start). No-op for a direct one.
+    Start { workspace: String, id: String },
     /// Two-layer health (container liveness + readiness probe) for one integration.
     Status { workspace: String, id: String },
     /// Regenerate `.mcp.json` `warrenServers` from every integration manifest.
@@ -620,7 +614,6 @@ fn main() -> Result<()> {
         Command::Workflow(c) => workflow(&eng, c)?,
         Command::Schedule(c) => schedule(&eng, c)?,
         Command::Sync(c) => sync(&eng, c)?,
-        Command::Docker(c) => docker(&eng, c)?,
         Command::Integration(c) => integration(&eng, c)?,
         Command::Tick { workspace } => {
             // One id → tick it. None → tick every workspace, so a single timer
@@ -1659,28 +1652,6 @@ fn sync(eng: &Engine, c: SyncCmd) -> Result<()> {
     Ok(())
 }
 
-fn docker(eng: &Engine, c: DockerCmd) -> Result<()> {
-    use std::path::Path;
-    match c {
-        DockerCmd::Up { compose_file } => {
-            eng.docker_up(Path::new(&compose_file))?;
-            println!("up");
-        }
-        DockerCmd::Down { compose_file } => {
-            eng.docker_down(Path::new(&compose_file))?;
-            println!("down");
-        }
-        DockerCmd::Restart { compose_file } => {
-            eng.docker_restart(Path::new(&compose_file))?;
-            println!("restarted");
-        }
-        DockerCmd::Status { compose_file } => {
-            print!("{}", eng.docker_status(Path::new(&compose_file))?);
-        }
-    }
-    Ok(())
-}
-
 fn integration(eng: &Engine, c: IntegrationCmd) -> Result<()> {
     match c {
         IntegrationCmd::List { workspace } => {
@@ -1716,6 +1687,14 @@ fn integration(eng: &Engine, c: IntegrationCmd) -> Result<()> {
         IntegrationCmd::Restart { workspace, id } => {
             eng.integration_restart(&workspace, &id)?;
             println!("restarted '{id}'");
+        }
+        IntegrationCmd::Stop { workspace, id } => {
+            eng.integration_stop(&workspace, &id)?;
+            println!("stopped '{id}' (container kept)");
+        }
+        IntegrationCmd::Start { workspace, id } => {
+            eng.integration_start(&workspace, &id)?;
+            println!("started '{id}'");
         }
         IntegrationCmd::Status { workspace, id } => {
             let h = eng.integration_health(&workspace, &id)?;

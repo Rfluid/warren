@@ -11,7 +11,7 @@
 //! one-line outcome in [`AppState::status`] for the status bar, then reload the
 //! selected workspace so the next render reflects reality.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use warren_core::Engine;
 use warren_types::{
@@ -74,13 +74,34 @@ pub enum Cadence {
     DailyAt,
 }
 
-/// Docker compose operations exposed on the health panel.
-#[derive(Debug, Clone, Copy)]
-pub enum DockerOp {
+/// Lifecycle operations on an integration (the Integrations pane buttons).
+/// `Status` just re-probes; the rest drive `warren-core`'s integration lifecycle
+/// (a docker compose for a `bridge`, a no-op for a `direct` integration).
+///
+/// Two axes: `Up`/`Down` create vs. remove the container; `Start`/`Stop` resume
+/// vs. suspend it without losing the bridge's live session — a cheaper pause.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LifecycleOp {
     Up,
     Down,
+    Start,
+    Stop,
     Restart,
     Status,
+}
+
+impl LifecycleOp {
+    /// Stable lowercase token, for element ids and status copy.
+    pub fn slug(self) -> &'static str {
+        match self {
+            LifecycleOp::Up => "up",
+            LifecycleOp::Down => "down",
+            LifecycleOp::Start => "start",
+            LifecycleOp::Stop => "stop",
+            LifecycleOp::Restart => "restart",
+            LifecycleOp::Status => "status",
+        }
+    }
 }
 
 /// All UI state. Owns the engine; mutated only through the action methods. Text
@@ -176,6 +197,11 @@ pub struct AppState {
     /// refresh buttons. Set by the view before the async reload, cleared after.
     pub refreshing: bool,
 
+    /// Integration id → the lifecycle op currently running on it. Drives the
+    /// per-button spinner on the Integrations pane (set before the op, cleared
+    /// after), the same feedback `refreshing` gives the refresh buttons.
+    pub inflight_integrations: HashMap<String, LifecycleOp>,
+
     /// Last action outcome, shown in the status bar.
     pub status: String,
     /// Whether `status` is an error (renders in the danger color).
@@ -248,6 +274,7 @@ impl AppState {
             editing_draft_id: None,
             editing_agent_id: None,
             refreshing: false,
+            inflight_integrations: HashMap::new(),
             status: "Ready.".into(),
             status_is_error: false,
             sidebar_collapsed: false,
@@ -276,6 +303,7 @@ impl AppState {
         self.selected = Some(id.to_string());
         self.editing_draft_id = None;
         self.integration_health.clear();
+        self.inflight_integrations.clear();
         self.reload();
         self.note(format!("Switched to '{id}'."));
     }
@@ -840,41 +868,6 @@ impl AppState {
             .unwrap_or_else(|e| format!("status error: {e}"))
     }
 
-    // ---- docker (F6) ----------------------------------------------------
-
-    pub fn docker(&mut self, op: DockerOp, compose_path: String) {
-        let path = compose_path.trim().to_string();
-        if path.is_empty() {
-            return self.fail("compose file path is required");
-        }
-        let file = std::path::PathBuf::from(&path);
-        self.act(move |eng| {
-            let p = file.as_path();
-            match op {
-                DockerOp::Up => {
-                    eng.docker_up(p)?;
-                    Ok("Compose up.".into())
-                }
-                DockerOp::Down => {
-                    eng.docker_down(p)?;
-                    Ok("Compose down.".into())
-                }
-                DockerOp::Restart => {
-                    eng.docker_restart(p)?;
-                    Ok("Compose restarted.".into())
-                }
-                DockerOp::Status => {
-                    let s = eng.docker_status(p)?;
-                    Ok(if s.trim().is_empty() {
-                        "No services reported.".into()
-                    } else {
-                        s.trim().to_string()
-                    })
-                }
-            }
-        });
-    }
-
     // ---- integrations ---------------------------------------------------
 
     /// Re-probe every integration's two-layer health for the selected workspace.
@@ -892,26 +885,34 @@ impl AppState {
         }
     }
 
-    /// Run a lifecycle op (Up/Down/Restart) on one integration, then re-probe.
-    /// `Status` just re-probes that integration's row.
-    pub fn integration_op(&mut self, op: DockerOp, id: String) {
+    /// Run a lifecycle op (Up/Down/Start/Stop/Restart) on one integration, then
+    /// re-probe. `Status` just re-probes that integration's row.
+    pub fn integration_op(&mut self, op: LifecycleOp, id: String) {
         let Some(ws) = self.selected.clone() else {
             return self.fail("no workspace selected");
         };
         let outcome = match op {
-            DockerOp::Up => self
+            LifecycleOp::Up => self
                 .engine
                 .integration_up(&ws, &id)
                 .map(|_| format!("Spawned '{id}'.")),
-            DockerOp::Down => self
+            LifecycleOp::Down => self
                 .engine
                 .integration_down(&ws, &id)
-                .map(|_| format!("Stopped '{id}'.")),
-            DockerOp::Restart => self
+                .map(|_| format!("Took '{id}' down (container removed).")),
+            LifecycleOp::Start => self
+                .engine
+                .integration_start(&ws, &id)
+                .map(|_| format!("Resumed '{id}'.")),
+            LifecycleOp::Stop => self
+                .engine
+                .integration_stop(&ws, &id)
+                .map(|_| format!("Suspended '{id}' (container kept).")),
+            LifecycleOp::Restart => self
                 .engine
                 .integration_restart(&ws, &id)
                 .map(|_| format!("Restarted '{id}'.")),
-            DockerOp::Status => self.engine.integration_health(&ws, &id).map(|h| h.detail),
+            LifecycleOp::Status => self.engine.integration_health(&ws, &id).map(|h| h.detail),
         };
         match outcome {
             Ok(msg) => {

@@ -158,16 +158,21 @@ Warren owns the lifecycle as a unit, keyed by id, instead of by raw compose path
 ```
 warren integration list      <ws>           # enumerate + declared surface + health
 warren integration up         <ws> <id>      # bridge: docker compose up -d ; direct: no-op
-warren integration down       <ws> <id>
+warren integration down       <ws> <id>      #   compose down — stop + remove the container
+warren integration start      <ws> <id>      # bridge: docker compose start ; direct: no-op
+warren integration stop       <ws> <id>      #   compose stop — suspend, keep container + session
 warren integration restart    <ws> <id>
 warren integration status     <ws> <id>      # the two-layer health report (below)
 ```
 
+Two lifecycle axes: `up`/`down` create vs. remove the container; `start`/`stop`
+suspend vs. resume it without removing it, so a bridge's live session survives the
+pause (cheaper than a `down`/`up` recreate).
+
 These resolve the integration by id (glob `integrations/*/integration.toml`), then
-delegate to the existing docker supervisor for `bridge` kind. The low-level
-`warren docker {up,down,restart,status} <compose-path>` verbs remain as an escape
-hatch. Read-only `integration_list` / `integration_status` are exposed as MCP tools
-so the agent can observe (never spawn — lifecycle is human-driven, via CLI/UI).
+delegate to the existing docker supervisor for `bridge` kind. Read-only
+`integration_list` / `integration_status` are exposed as MCP tools so the agent can
+observe (never spawn — lifecycle is human-driven, via CLI/UI).
 
 ## Health (two-layer)
 

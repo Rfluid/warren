@@ -66,16 +66,22 @@ official MCP launch (e.g. `command = "npx"`).
 
 ```bash
 warren integration list    <ws>           # every integration + kind + live health
-warren integration up       <ws> <id>      # bridge: docker up -d; direct: no-op
-warren integration down     <ws> <id>
+warren integration up       <ws> <id>      # bridge: docker compose up -d; direct: no-op
+warren integration down     <ws> <id>      #   compose down — stop + remove the container
+warren integration start    <ws> <id>      # bridge: compose start — resume a stopped container; direct: no-op
+warren integration stop     <ws> <id>      #   compose stop — suspend, keep the container + session
 warren integration restart  <ws> <id>
 warren integration status   <ws> <id>      # the two-layer health JSON
 warren integration sync     <ws>           # regenerate .mcp.json from the manifests
 ```
 
 `up` also (re)derives the integration's `.mcp.json` `warrenServers` entry from the
-manifest, so the proxy stays consistent. In the desktop UI the same lives in the
-**Integrations** pane (per-row Up / Down / Restart / Probe + Refresh).
+manifest, so the proxy stays consistent. Two axes: `up`/`down` **create vs. remove**
+the container; `start`/`stop` **resume vs. suspend** it without removing it — so a
+bridge's live session (a paired login, an open socket) survives a `stop`, and `start`
+brings it back without the cold-start cost of a fresh `up`. In the desktop UI the same
+lives in the **Integrations** pane (per-row Up / Down / Start / Stop / Restart / Probe
++ Refresh).
 
 ## Health — two layers
 

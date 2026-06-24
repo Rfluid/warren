@@ -2,8 +2,8 @@
 title: Warren — vision & scope
 status: current
 version: 0.1.0
-last_updated: 2026-06-18
-last_verified: 2026-06-18
+last_updated: 2026-06-24
+last_verified: 2026-06-24
 source_refs:
   - path: docs/product/user-flows.md
   - path: docs/engineering/mcp-proxy.md
@@ -63,7 +63,7 @@ acts outward.
 - **GPUI** (Zed's Rust GPU UI) for the desktop UI (`warren-ui`).
 - **Claude subscription** drives the agents; different workspaces can use
   different subscriptions.
-- **Docker Compose** for sidecar integrations, supervised by the core.
+- **Docker Compose** for bridge integrations, supervised by the core.
 
 ## Name
 

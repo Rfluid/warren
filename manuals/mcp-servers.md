@@ -2,8 +2,8 @@
 title: "MCP servers — choosing, wrapping, and recommended servers"
 status: current
 version: 0.1.0
-last_updated: 2026-06-19
-last_verified: 2026-06-19
+last_updated: 2026-06-24
+last_verified: 2026-06-24
 source_refs:
   - path: crates/warren-cli/src/main.rs
   - path: docs/engineering/mcp-proxy.md
@@ -66,7 +66,7 @@ Pick servers that won't fight the agent's context window or the gate:
    server that scopes itself is less to misconfigure.
 3. **Read/act separation.** Clear, named tools so you can confidently classify which
    are outward (sends/edits/transitions) vs read-only.
-4. **Clean auth.** Token/session via env or a sidecar bridge (not interactive prompts),
+4. **Clean auth.** Token/session via env or a bridge integration (not interactive prompts),
    so warren can spawn it headless — including the **re-spawn-on-approve** path.
 5. **Maintained + inspectable.** Active repo, readable tool list, no surprise
    network-wide scopes.

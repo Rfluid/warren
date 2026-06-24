@@ -2,8 +2,8 @@
 title: Memory index
 status: current
 version: 0.1.0
-last_updated: 2026-06-21
-last_verified: 2026-06-21
+last_updated: 2026-06-24
+last_verified: 2026-06-24
 source_refs: []
 owner: "@rfluid"
 tags: [memory, index]
@@ -15,6 +15,7 @@ tags: [memory, index]
 - [`warren-product-model`](facts/warren-product-model.md) — pinned product model: two-class trust, Task list, SQLite-durable-git-synced-as-text, agent-agnostic, cloud-split structural.
 - [`systemd-rtc-wake-needs-root`](facts/systemd-rtc-wake-needs-root.md) — `WakeSystem=true` needs a root system timer (user timers can't wake); RTC wakes from suspend only, never power-off; logged-out ticks = `loginctl enable-linger`.
 - [`feed-brief-third-output-class`](facts/feed-brief-third-output-class.md) — agent output is exactly 3 classes: Task (do) / Approval (send, always-gate) / Brief (read, the Feed, never-gated); classify any new capability before building, mirror Task plumbing 1:1.
+- [`docker-supervisor-is-integration-only`](facts/docker-supervisor-is-integration-only.md) — `docker.rs` is internal plumbing driven only by `integration.rs` (keyed by id); the raw `warren docker <compose-path>` CLI/UI/engine surface was removed. Never re-add a raw-path docker command; "sidecar" is retired for "bridge integration".
 
 ## Patterns
 - [`architecture-invariants`](patterns/architecture-invariants.md) — the non-negotiable invariants (sensors never act, two-class approval gate, SQLite-durable-git-synced, no secrets in git, workspace isolation; + comms-only-via-proxy, setup-change-adds-doctor-check — conventions 6/7).
@@ -26,6 +27,7 @@ tags: [memory, index]
 - [`destructive-op-mcp-parity`](patterns/destructive-op-mcp-parity.md) — internal destructive ops (task_delete, schedule_remove, doctor_fix) DO go on MCP; even queue_edit (revise a pending request) is MCP-safe since it stays pending; only outward acts / gate-bypass (approve/reject) are barred from the agent (invariant 2).
 - [`gpui-multiline-textinput`](patterns/gpui-multiline-textinput.md) — mimic Zed's AutoHeight soft-wrap prompt editor on the custom gpui `TextInput` (`multiline` mode); the `editor` crate isn't portable, but `shape_text` + `WrappedLineLayout` + `with_content_mask` are enough.
 - [`gpui-selectable-readonly-text`](patterns/gpui-selectable-readonly-text.md) — read-only selectable/copyable text without an input: wrap `StyledText` (dodges the request_layout height problem) + selection in `with_element_state`; `sel`/`sel_muted`/`sel_faint`, funnel grep-enforced.
+- [`gpui-inflight-button-spinner`](patterns/gpui-inflight-button-spinner.md) — button "working…" feedback: in-flight flag/map → `cx.notify()` → spawn with a ~400ms timer floor → run → clear → notify; `spinner()` on the active control, dim the rest. `start_refresh` (bool) + `start_integration_op`/`int_button` (per-id map).
 
 ## Lessons
 - [`sqlite-sys-pin-stable-rust`](lessons/sqlite-sys-pin-stable-rust.md) — pin `libsqlite3-sys =0.35` / `rusqlite 0.37`; newer sys uses unstable `cfg_select!` and won't build on stable rustc.

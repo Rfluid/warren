@@ -37,8 +37,9 @@ connection as a docker compose and fronts it through the MCP proxy gate.
 Official APIs (Discord, Jira, e-mail) connect directly — register their MCP and you're
 done. Unofficial ones (WhatsApp) need a local process that holds a **stateful, paired
 session** (QR login, a websocket that must stay up). Warren runs that process as a
-docker compose it can `up`/`down`/`restart`/`status`, so the integration's lifecycle is
-under the orchestrator, not something you babysit by hand.
+docker compose it can `up`/`down` (create/remove), `start`/`stop` (suspend/resume
+without losing the paired session), and `restart`/`status`, so the integration's
+lifecycle is under the orchestrator, not something you babysit by hand.
 
 ## The one hard constraint — warren's proxy is stateless
 
@@ -127,11 +128,9 @@ integrations/<service>/
    warren integration status <ws> <id>
    warren doctor check       <ws>
    ```
-   `warren docker {up,down,restart,status} <compose-path>` remains as a low-level
-   escape hatch.
 
 Requires `docker` (with the `compose` plugin) on `PATH`. In the desktop UI, lifecycle
-lives in the **Sync & Health** pane; approvals in the **Approvals** pane.
+lives in the **Integrations** pane; approvals in the **Approvals** pane.
 
 ## Changing scope later
 

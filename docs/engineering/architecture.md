@@ -2,8 +2,8 @@
 title: Warren — architecture
 status: current
 version: 0.1.0
-last_updated: 2026-06-19
-last_verified: 2026-06-19
+last_updated: 2026-06-24
+last_verified: 2026-06-24
 source_refs:
   - path: Cargo.toml
   - path: crates/warren-types/src/lib.rs
@@ -123,7 +123,7 @@ MCP to execute an approved `mcp:*` call), `doctor`, `scheduler`, `runner`, `dock
 - **Doctor keeps a workspace well-formed.** As setup grows (proxy entries, wrapped
   servers, credentials), `doctor` checks the workspace and offers deterministic fixes
   or a copyable agent prompt. Every setup change adds a check ([`doctor.md`](doctor.md)).
-- **Docker supervision.** Core owns lifecycle of sidecar composes and
+- **Docker supervision.** Core owns lifecycle of bridge-integration composes and
   health-checks them, exposing `restart_compose(name)` as an actuator.
 - **Git sync engine.** Core auto commits/pushes/pulls each workspace folder to
   its remote; durable SQLite is serialized to text for diffable, mergeable

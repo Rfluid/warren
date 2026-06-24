@@ -137,6 +137,27 @@ pub fn restart(repo: &Path, i: &Integration) -> Result<()> {
     }
 }
 
+/// Suspend a bridge without tearing it down: `docker compose stop` halts the
+/// container but keeps it (and its live session), so [`start`] can resume it
+/// cheaply. The soft counterpart to [`down`] (which removes the container). A
+/// no-op for a `direct` integration.
+pub fn stop(repo: &Path, i: &Integration) -> Result<()> {
+    match compose_path(repo, i) {
+        Some(p) => crate::docker::stop(&p),
+        None => Ok(()),
+    }
+}
+
+/// Resume a `stop`ped bridge: `docker compose start`. The soft counterpart to
+/// [`up`] — no recreate and no `.mcp.json` re-derive, since the container (and
+/// its wiring) already exist. A no-op for a `direct` integration.
+pub fn start(repo: &Path, i: &Integration) -> Result<()> {
+    match compose_path(repo, i) {
+        Some(p) => crate::docker::start(&p),
+        None => Ok(()),
+    }
+}
+
 // ---- health -------------------------------------------------------------
 
 /// Two-layer health: container liveness (`docker compose ps`) + application
