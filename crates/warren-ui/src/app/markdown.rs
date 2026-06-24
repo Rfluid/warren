@@ -24,7 +24,7 @@ use gpui::{
     div, px, rgb, FontStyle, FontWeight, HighlightStyle, Hsla, IntoElement, ParentElement,
     SharedString, StrikethroughStyle, Styled, UnderlineStyle,
 };
-use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag};
+use pulldown_cmark::{Alignment, Event, HeadingLevel, Options, Parser, Tag};
 
 use super::selectable_text::{sel, sel_styled};
 use super::theme;
@@ -51,6 +51,11 @@ enum Block {
         ordered: bool,
         start: u64,
         items: Vec<Vec<Block>>,
+    },
+    Table {
+        aligns: Vec<Alignment>,
+        head: Vec<Inline>,
+        rows: Vec<Vec<Inline>>,
     },
     Rule,
 }
@@ -90,7 +95,7 @@ pub fn render(seed: usize, source: &str, expanded: bool, collapse_limit: usize) 
 // ── parsing ──────────────────────────────────────────────────────────────────
 
 fn parse(source: &str) -> Vec<Block> {
-    let opts = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let opts = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES;
     let events: Vec<Event> = Parser::new_ext(source, opts).collect();
     let mut i = 0;
     collect_blocks(&events, &mut i, true)
@@ -135,7 +140,13 @@ fn collect_blocks(ev: &[Event], i: &mut usize, top: bool) -> Vec<Block> {
                         items: collect_items(ev, i),
                     });
                 }
-                // Unknown container (table, html block, …): drain and drop so its
+                Tag::Table(aligns) => {
+                    let aligns = aligns.clone();
+                    *i += 1;
+                    let (head, rows) = collect_table(ev, i);
+                    out.push(Block::Table { aligns, head, rows });
+                }
+                // Unknown container (html block, …): drain and drop so its
                 // `End` doesn't terminate us early.
                 _ => {
                     *i += 1;
@@ -202,6 +213,51 @@ fn collect_code(ev: &[Event], i: &mut usize) -> String {
         s.pop();
     }
     s
+}
+
+/// Table contents: the header row (cells under `TableHead`) plus the body rows
+/// (cells under each `TableRow`). Each cell holds inline content. Returns when
+/// the table's own `End` arrives (consumed).
+fn collect_table(ev: &[Event], i: &mut usize) -> (Vec<Inline>, Vec<Vec<Inline>>) {
+    let mut head = Vec::new();
+    let mut rows = Vec::new();
+    let mut in_head = false;
+    let mut row: Vec<Inline> = Vec::new();
+    while *i < ev.len() {
+        match &ev[*i] {
+            Event::Start(Tag::TableHead) => {
+                in_head = true;
+                *i += 1;
+            }
+            Event::Start(Tag::TableRow) => {
+                row = Vec::new();
+                *i += 1;
+            }
+            Event::Start(Tag::TableCell) => {
+                *i += 1;
+                let cell = collect_inline(ev, i);
+                if in_head {
+                    head.push(cell);
+                } else {
+                    row.push(cell);
+                }
+            }
+            Event::End(pulldown_cmark::TagEnd::TableHead) => {
+                in_head = false;
+                *i += 1;
+            }
+            Event::End(pulldown_cmark::TagEnd::TableRow) => {
+                rows.push(std::mem::take(&mut row));
+                *i += 1;
+            }
+            Event::End(pulldown_cmark::TagEnd::Table) => {
+                *i += 1;
+                break;
+            }
+            _ => *i += 1,
+        }
+    }
+    (head, rows)
 }
 
 /// Inline content of a paragraph/heading: walk to the container's `End`,
@@ -392,6 +448,10 @@ impl Block {
             Block::Code(s) => s.chars().count(),
             Block::Quote(bs) => bs.iter().map(Block::text_len).sum(),
             Block::List { items, .. } => items.iter().flatten().map(Block::text_len).sum(),
+            Block::Table { head, rows, .. } => {
+                head.iter().map(Inline::char_len).sum::<usize>()
+                    + rows.iter().flatten().map(Inline::char_len).sum::<usize>()
+            }
             Block::Rule => 0,
         }
     }
@@ -515,12 +575,65 @@ fn render_block(seed: usize, id: &mut usize, block: &Block) -> AnyElement {
                 .children(rows)
                 .into_any_element()
         }
+        Block::Table { aligns, head, rows } => {
+            let header = table_row(seed, id, head, aligns, true);
+            let body: Vec<AnyElement> = rows
+                .iter()
+                .map(|r| table_row(seed, id, r, aligns, false))
+                .collect();
+            div()
+                .flex()
+                .flex_col()
+                .border_1()
+                .border_color(rgb(theme::BORDER))
+                .rounded_md()
+                .text_sm()
+                .text_color(rgb(theme::TEXT))
+                .child(header)
+                .children(body)
+                .into_any_element()
+        }
         Block::Rule => div()
             .h(px(1.))
             .my_1()
             .bg(rgb(theme::BORDER))
             .into_any_element(),
     }
+}
+
+/// One table row: each cell is a flex_1 column carrying its alignment. The
+/// header row is bold with a divider beneath; body rows are separated by a
+/// hairline border so the grid reads as a table.
+fn table_row(
+    seed: usize,
+    id: &mut usize,
+    cells: &[Inline],
+    aligns: &[Alignment],
+    is_head: bool,
+) -> AnyElement {
+    let cols: Vec<AnyElement> = cells
+        .iter()
+        .enumerate()
+        .map(|(c, cell)| {
+            let mut col = div().flex_1().px_2().py_1().overflow_hidden();
+            col = match aligns.get(c).copied().unwrap_or(Alignment::None) {
+                Alignment::Center => col.text_center(),
+                Alignment::Right => col.text_right(),
+                _ => col.text_left(),
+            };
+            if is_head {
+                col = col.font_weight(FontWeight::BOLD);
+            }
+            col.child(inline_el(seed, id, cell)).into_any_element()
+        })
+        .collect();
+    let mut row = div().flex().flex_row().border_color(rgb(theme::BORDER));
+    if is_head {
+        row = row.bg(rgb(theme::SURFACE));
+    } else {
+        row = row.border_t_1();
+    }
+    row.children(cols).into_any_element()
 }
 
 /// A selectable text run for one inline block, with its style highlights.
