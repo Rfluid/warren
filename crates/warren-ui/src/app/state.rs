@@ -15,9 +15,9 @@ use std::collections::{BTreeMap, HashSet};
 
 use warren_core::Engine;
 use warren_types::{
-    Agent, AgentKind, ApprovalRequest, ApprovalState, Brief, CustomLaunch, DoctorReport, McpServer,
-    PromptDelivery, Schedule, ScheduleSpec, SensorBinding, SensorKind, Task, TaskState, Workflow,
-    Workspace, WrapPolicy,
+    Agent, AgentKind, ApprovalRequest, ApprovalState, Brief, CustomLaunch, DoctorReport,
+    IntegrationHealth, McpServer, PromptDelivery, Schedule, ScheduleSpec, SensorBinding,
+    SensorKind, Task, TaskState, Workflow, Workspace, WrapPolicy,
 };
 
 /// Which main pane is showing.
@@ -29,6 +29,7 @@ pub enum Pane {
     Workflows,
     Schedules,
     Mcp,
+    Integrations,
     Doctor,
     Sensors,
     Health,
@@ -36,13 +37,14 @@ pub enum Pane {
 }
 
 impl Pane {
-    pub const ALL: [Pane; 10] = [
+    pub const ALL: [Pane; 11] = [
         Pane::Approvals,
         Pane::Tasks,
         Pane::Feed,
         Pane::Workflows,
         Pane::Schedules,
         Pane::Mcp,
+        Pane::Integrations,
         Pane::Doctor,
         Pane::Sensors,
         Pane::Health,
@@ -56,6 +58,7 @@ impl Pane {
             Pane::Workflows => "Workflows",
             Pane::Schedules => "Schedules",
             Pane::Mcp => "MCP servers",
+            Pane::Integrations => "Integrations",
             Pane::Doctor => "Doctor",
             Pane::Sensors => "Sensors",
             Pane::Health => "Sync & Health",
@@ -125,6 +128,11 @@ pub struct AppState {
     pub sensors: Vec<SensorBinding>,
     /// Wrapped upstream MCP servers (the proxy gate) for the selected workspace.
     pub mcp_servers: Vec<McpServer>,
+    /// Last integration health probe for the selected workspace. Populated
+    /// lazily (on opening the Integrations pane / after a lifecycle op), since a
+    /// probe shells out to `docker compose ps` + a localhost GET. Cleared on
+    /// workspace switch.
+    pub integration_health: Vec<IntegrationHealth>,
     /// Last doctor run for the selected workspace (None until "Run doctor").
     pub doctor_report: Option<DoctorReport>,
 
@@ -217,6 +225,7 @@ impl AppState {
             expanded_workflows: HashSet::new(),
             sensors: Vec::new(),
             mcp_servers: Vec::new(),
+            integration_health: Vec::new(),
             doctor_report: None,
             workspace_form_open: false,
             task_form_open: false,
@@ -266,12 +275,17 @@ impl AppState {
         }
         self.selected = Some(id.to_string());
         self.editing_draft_id = None;
+        self.integration_health.clear();
         self.reload();
         self.note(format!("Switched to '{id}'."));
     }
 
     pub fn set_pane(&mut self, pane: Pane) {
         self.pane = pane;
+        // Probe lazily the first time the Integrations pane is opened.
+        if pane == Pane::Integrations && self.integration_health.is_empty() {
+            self.refresh_integrations();
+        }
     }
 
     // ---- sidebar layout -------------------------------------------------
@@ -334,6 +348,7 @@ impl AppState {
             self.schedules.clear();
             self.workflows.clear();
             self.sensors.clear();
+            self.integration_health.clear();
             return;
         };
         // Load every approval; the pane filters by state client-side.
@@ -844,6 +859,55 @@ impl AppState {
                 }
             }
         });
+    }
+
+    // ---- integrations ---------------------------------------------------
+
+    /// Re-probe every integration's two-layer health for the selected workspace.
+    pub fn refresh_integrations(&mut self) {
+        let Some(ws) = self.selected.clone() else {
+            self.integration_health.clear();
+            return self.fail("no workspace selected");
+        };
+        match self.engine.integration_health_all(&ws) {
+            Ok(h) => {
+                self.integration_health = h;
+                self.note("Integration health refreshed.");
+            }
+            Err(e) => self.fail(format!("integration health: {e}")),
+        }
+    }
+
+    /// Run a lifecycle op (Up/Down/Restart) on one integration, then re-probe.
+    /// `Status` just re-probes that integration's row.
+    pub fn integration_op(&mut self, op: DockerOp, id: String) {
+        let Some(ws) = self.selected.clone() else {
+            return self.fail("no workspace selected");
+        };
+        let outcome = match op {
+            DockerOp::Up => self
+                .engine
+                .integration_up(&ws, &id)
+                .map(|_| format!("Spawned '{id}'.")),
+            DockerOp::Down => self
+                .engine
+                .integration_down(&ws, &id)
+                .map(|_| format!("Stopped '{id}'.")),
+            DockerOp::Restart => self
+                .engine
+                .integration_restart(&ws, &id)
+                .map(|_| format!("Restarted '{id}'.")),
+            DockerOp::Status => self.engine.integration_health(&ws, &id).map(|h| h.detail),
+        };
+        match outcome {
+            Ok(msg) => {
+                if let Ok(h) = self.engine.integration_health_all(&ws) {
+                    self.integration_health = h;
+                }
+                self.note(msg);
+            }
+            Err(e) => self.fail(e.to_string()),
+        }
     }
 
     // ---- workspaces (F1) ------------------------------------------------

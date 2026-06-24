@@ -33,6 +33,7 @@ pub fn run(reg: &Registry, ws_id: &str) -> Result<DoctorReport> {
     checks.extend(check_unwrapped_outward(ws));
     checks.extend(check_scope(ws));
     checks.extend(check_upstream_on_path(ws));
+    checks.extend(check_integrations(ws, repo));
     Ok(DoctorReport {
         workspace: ws_id.to_string(),
         checks,
@@ -91,6 +92,13 @@ pub fn fix(reg: &Registry, ws_id: &str, check_id: &str) -> Result<String> {
         "mcp.warren-entry" | "mcp.proxy-entries-match-registry" => {
             reg.regenerate_mcp_json(ws_id)?;
             Ok("regenerated .mcp.json from the registry".into())
+        }
+        id if id.starts_with("integration.derived-mcp") => {
+            let ids = crate::integration::sync_mcp(repo, ws_id)?;
+            Ok(format!(
+                "regenerated .mcp.json warrenServers from manifests: {}",
+                ids.join(", ")
+            ))
         }
         other => Err(Error::Invalid(format!(
             "check '{other}' has no deterministic fix (resolve via the agent prompt)"
@@ -410,6 +418,87 @@ fn check_upstream_on_path(ws: &Workspace) -> Vec<DoctorCheck> {
                     s.id, s.command
                 ))
             },
+        ));
+    }
+    out
+}
+
+/// Per-integration checks driven off `integrations/*/integration.toml` (the
+/// contract). A manifest that fails to parse/validate is a single hard failure;
+/// otherwise each integration gets a derived-`.mcp.json` drift check, a `scope_dims`
+/// sanity check, and an informational health probe. See
+/// `docs/engineering/integrations.md`.
+fn check_integrations(ws: &Workspace, repo: &Path) -> Vec<DoctorCheck> {
+    let integrations = match crate::integration::discover(repo) {
+        Ok(i) => i,
+        Err(e) => {
+            return vec![mk(
+                "integration.manifest",
+                "Integration manifests parse",
+                Severity::Error,
+                false,
+                format!("an integration.toml is malformed: {e}"),
+                Fix::AgentPrompt(
+                    "An integration manifest (integrations/*/integration.toml) is malformed. \
+                     Read the error, open the offending manifest, and fix it to match the schema \
+                     in docs/engineering/integrations.md. Then run doctor_check again."
+                        .into(),
+                ),
+            )];
+        }
+    };
+    let mut out = Vec::new();
+    for i in &integrations {
+        let id = &i.meta.id;
+
+        // Drift: does .mcp.json warrenServers match what the manifest derives?
+        let current = ws.mcp_servers.iter().find(|s| &s.id == id);
+        let drifts = crate::integration::drifts(i, current);
+        out.push(mk(
+            &format!("integration.derived-mcp.{id}"),
+            &format!("`.mcp.json` for '{id}' matches its manifest"),
+            Severity::Warn,
+            !drifts,
+            if !drifts {
+                format!("'{id}' wiring derived from manifest")
+            } else if current.is_none() {
+                format!("'{id}' has no `.mcp.json` entry — run `warren integration sync`")
+            } else {
+                format!("'{id}' `.mcp.json` drifted from its manifest — regenerate")
+            },
+            Fix::Deterministic,
+        ));
+
+        // scope_dims must reference enforceable dimensions.
+        let unknown = i.unknown_scope_dims();
+        if !unknown.is_empty() {
+            let dims = warren_types::scope_dimension_names().join(", ");
+            out.push(mk(
+                &format!("integration.scope-dims.{id}"),
+                &format!("'{id}' scope_dims are enforceable"),
+                Severity::Warn,
+                false,
+                format!(
+                    "'{id}' declares scope_dims warren cannot enforce: {}. Enforceable: {dims}.",
+                    unknown.join(", ")
+                ),
+                Fix::AgentPrompt(format!(
+                    "Integration '{id}' lists scope_dims warren can't enforce ({}). Re-express them \
+                     using enforceable dimensions ({dims}) in integration.toml, then run doctor_check.",
+                    unknown.join(", ")
+                )),
+            ));
+        }
+
+        // Health probe — informational (a stopped integration is not an error).
+        let h = crate::integration::health(repo, i);
+        out.push(mk(
+            &format!("integration.health.{id}"),
+            &format!("Integration '{id}' is healthy"),
+            Severity::Info,
+            true,
+            format!("[{}] {}", h.kind.label(), h.detail),
+            Fix::None,
         ));
     }
     out

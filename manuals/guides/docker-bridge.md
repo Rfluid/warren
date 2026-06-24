@@ -1,9 +1,9 @@
 ---
 title: "Guide: docker bridges (authoring an always-on bridge + MCP shim)"
 status: current
-version: 0.2.0
-last_updated: 2026-06-19
-last_verified: 2026-06-19
+version: 0.3.0
+last_updated: 2026-06-24
+last_verified: 2026-06-24
 source_refs:
   - path: crates/warren-core/src/mcp_client.rs
     sha_at_verify: aae693d
@@ -11,6 +11,7 @@ source_refs:
     sha_at_verify: e09b89c
   - path: crates/warren-core/src/docker.rs
     sha_at_verify: d5bd97b
+  - path: crates/warren-core/src/integration.rs
 owner: "@rfluid"
 tags: [manuals, guide, docker, bridge, whatsapp, mcp]
 ---
@@ -24,6 +25,12 @@ connection as a docker compose and fronts it through the MCP proxy gate.
 > Supervisor design: [`crates/warren-core/src/docker.rs`](../../crates/warren-core/src/docker.rs).
 > Proxy gate: [`docs/engineering/mcp-proxy.md`](../../docs/engineering/mcp-proxy.md).
 > Reference implementation: the `vendeai` workspace `integrations/whatsapp/` (Baileys).
+>
+> **Declare the integration in `integration.toml`** so warren can spawn + health-check
+> it as a unit (`warren integration up/status`, the Integrations pane). This guide is
+> the *bridge authoring* deep-dive; the contract + manifest schema + lifecycle live in
+> [`../integrations.md`](../integrations.md) and
+> [`docs/engineering/integrations.md`](../../docs/engineering/integrations.md).
 
 ## Why a bridge
 
@@ -87,7 +94,8 @@ A bridge integration is correct when **all** of these hold:
 
 ```text
 integrations/<service>/
-  docker-compose.yml      # supervises the bridge (warren docker up …)
+  integration.toml        # the contract: kind, bridge, shim, tools (source of truth)
+  docker-compose.yml      # supervises the bridge (warren integration up …)
   bridge/                 # the always-on connection holder
     Dockerfile
     index.*               # connect + persist + localhost REST
@@ -104,19 +112,23 @@ integrations/<service>/
 3. **Compose**: build the bridge, publish `127.0.0.1:PORT:PORT`, mount a gitignored
    `store/`, add a healthcheck. `build.network: host` if the image build needs the
    package registry.
-4. **Register + wrap** (registry is machine-local — not in the repo):
+4. **Declare + wire**: write `integrations/<service>/integration.toml` (schema in
+   [`../integrations.md`](../integrations.md)) with the `[shim]` launch and `[tools]`
+   approval/scope, then derive the `.mcp.json` wiring:
    ```bash
-   warren mcp add  <ws> <id> "$(command -v <runtime>)" --arg <shim-entry> --env KEY=VALUE
-   warren mcp wrap <ws> <id> --approval-tool <send-tool> --scope '{"chats":["…"]}'
+   warren integration sync <ws>     # manifest → .mcp.json warrenServers (the source of truth)
    ```
-   Use an **absolute** runtime path if it lives under a version manager (nvm/asdf) — the
-   proxy's PATH may not include it.
-5. **Supervise + verify**:
+   Use an **absolute** runtime path in `[shim].command` if it lives under a version
+   manager (nvm/asdf) — the proxy's PATH may not include it. (The older
+   `warren mcp add`/`warren mcp wrap` path still works for one-off MCPs.)
+5. **Spawn + verify**:
    ```bash
-   warren docker up      ./integrations/<service>/docker-compose.yml
-   warren docker status  ./integrations/<service>/docker-compose.yml
-   warren doctor check   <ws>
+   warren integration up     <ws> <id>
+   warren integration status <ws> <id>
+   warren doctor check       <ws>
    ```
+   `warren docker {up,down,restart,status} <compose-path>` remains as a low-level
+   escape hatch.
 
 Requires `docker` (with the `compose` plugin) on `PATH`. In the desktop UI, lifecycle
 lives in the **Sync & Health** pane; approvals in the **Approvals** pane.

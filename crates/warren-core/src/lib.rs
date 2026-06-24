@@ -21,6 +21,7 @@ pub mod docker;
 pub mod doctor;
 pub mod engine;
 pub mod error;
+pub mod integration;
 pub mod mcp_client;
 pub mod mcp_file;
 pub mod memory;

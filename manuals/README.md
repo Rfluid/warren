@@ -84,7 +84,8 @@ moment.
 | [guides/approval-workflow.md](guides/approval-workflow.md) | The safety gate: propose → edit draft → approve → wire. |
 | [guides/scheduling.md](guides/scheduling.md) | Recurring agent work + how `tick` fires it. |
 | [guides/sync.md](guides/sync.md) | Git as the sync transport; commit/push/pull, conflicts. |
-| [guides/docker-bridge.md](guides/docker-bridge.md) | Supervise sidecar composes (e.g. the WhatsApp bridge). |
+| [integrations.md](integrations.md) | Declare, spawn, and health-check service adapters (`integration.toml`); `warren integration …` + the Integrations pane. |
+| [guides/docker-bridge.md](guides/docker-bridge.md) | Author a bridge integration end to end (the always-on bridge + stateless shim split). |
 
 ## Status note
 

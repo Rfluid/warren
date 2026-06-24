@@ -717,6 +717,67 @@ impl Engine {
     pub fn docker_status(&self, file: &Path) -> Result<String> {
         crate::docker::status(file)
     }
+
+    // ---- integrations (the contract layer over docker) ------------------
+
+    /// Discover every integration declared in the workspace
+    /// (`integrations/*/integration.toml`).
+    pub fn list_integrations(&self, ws: &str) -> Result<Vec<warren_types::Integration>> {
+        crate::integration::discover(&self.repo(ws)?)
+    }
+
+    /// Load one integration by id.
+    pub fn get_integration(&self, ws: &str, id: &str) -> Result<warren_types::Integration> {
+        crate::integration::load(&self.repo(ws)?, id)
+    }
+
+    /// Spawn an integration: `docker compose up -d` for a bridge; a no-op for a
+    /// `direct` one. Also (re)derives its `.mcp.json` wiring so the proxy stays
+    /// consistent with the manifest.
+    pub fn integration_up(&self, ws: &str, id: &str) -> Result<()> {
+        let repo = self.repo(ws)?;
+        let i = crate::integration::load(&repo, id)?;
+        crate::mcp_file::upsert_server(&repo, ws, &crate::integration::derive_server(&i))?;
+        crate::integration::up(&repo, &i)
+    }
+
+    pub fn integration_down(&self, ws: &str, id: &str) -> Result<()> {
+        let repo = self.repo(ws)?;
+        let i = crate::integration::load(&repo, id)?;
+        crate::integration::down(&repo, &i)
+    }
+
+    pub fn integration_restart(&self, ws: &str, id: &str) -> Result<()> {
+        let repo = self.repo(ws)?;
+        let i = crate::integration::load(&repo, id)?;
+        crate::integration::restart(&repo, &i)
+    }
+
+    /// Two-layer health (container liveness + readiness probe) for one integration.
+    pub fn integration_health(
+        &self,
+        ws: &str,
+        id: &str,
+    ) -> Result<warren_types::IntegrationHealth> {
+        let repo = self.repo(ws)?;
+        let i = crate::integration::load(&repo, id)?;
+        Ok(crate::integration::health(&repo, &i))
+    }
+
+    /// Health for every integration in the workspace.
+    pub fn integration_health_all(&self, ws: &str) -> Result<Vec<warren_types::IntegrationHealth>> {
+        let repo = self.repo(ws)?;
+        Ok(crate::integration::discover(&repo)?
+            .iter()
+            .map(|i| crate::integration::health(&repo, i))
+            .collect())
+    }
+
+    /// Regenerate `.mcp.json` `warrenServers` from every integration manifest
+    /// (the manifest is the source of truth). Returns the synced ids.
+    pub fn sync_integrations(&self, ws: &str) -> Result<Vec<String>> {
+        crate::integration::sync_mcp(&self.repo(ws)?, ws)
+    }
 }
 
 #[cfg(test)]

@@ -2,8 +2,8 @@
 title: Warren docs index
 status: current
 version: 0.1.0
-last_updated: 2026-06-19
-last_verified: 2026-06-19
+last_updated: 2026-06-23
+last_verified: 2026-06-23
 source_refs: []
 owner: "@rfluid"
 tags: [docs, index]
@@ -31,6 +31,7 @@ How Warren is built.
 |---|---|
 | [engineering/architecture.md](engineering/architecture.md) | Sensor/actuator/brain split, component map, crates, design decisions. |
 | [engineering/mcp-proxy.md](engineering/mcp-proxy.md) | Sensors/actuators as upstream MCP servers fronted by a warren proxy gate; `McpServer`/`WrapPolicy`; approval-on-tool-call. |
+| [engineering/integrations.md](engineering/integrations.md) | What an integration is (role/goal); the `integration.toml` contract; lifecycle verbs warren spawns; two-layer health (container + readiness). |
 | [engineering/doctor.md](engineering/doctor.md) | Workspace health checks + deterministic/agent-prompt fixes across CLI/UI/MCP; the extensibility contract. |
 | [engineering/data-model.md](engineering/data-model.md) | SQLite durable + git-synced-as-text, core types, secrets handling. |
 | [engineering/ui-selectable-text.md](engineering/ui-selectable-text.md) | Read-only drag-selectable/copyable text in GPUI without a `TextInput`; the `SelectableText` element + the funnel rule (grep-enforced). |

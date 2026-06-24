@@ -10,6 +10,9 @@ description = "Warren orchestration engine: registry, scheduler, approval queue,
 warren-types = { path = "../warren-types" }
 serde.workspace = true
 serde_json.workspace = true
+# Integration manifests (`integrations/<id>/integration.toml`) — the declarative
+# contract warren derives MCP wiring + supervises bridges from.
+toml = "0.8"
 anyhow.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

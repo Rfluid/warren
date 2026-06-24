@@ -1071,6 +1071,12 @@ impl Warren {
             Pane::Workflows => self.state.workflows.len(),
             Pane::Schedules => self.state.schedules.len(),
             Pane::Mcp => self.state.mcp_servers.len(),
+            Pane::Integrations => self
+                .state
+                .integration_health
+                .iter()
+                .filter(|h| !h.healthy)
+                .count(),
             Pane::Doctor => self
                 .state
                 .doctor_report
@@ -1107,6 +1113,7 @@ impl Warren {
             Pane::Workflows => self.render_workflows(cx).into_any_element(),
             Pane::Schedules => self.render_schedules(cx).into_any_element(),
             Pane::Mcp => self.render_mcp(cx).into_any_element(),
+            Pane::Integrations => self.render_integrations(cx).into_any_element(),
             Pane::Doctor => self.render_doctor(cx).into_any_element(),
             Pane::Sensors => self.render_sensors(cx).into_any_element(),
             Pane::Health => self.render_health(cx).into_any_element(),
@@ -3117,6 +3124,148 @@ impl Warren {
     }
 
     // ---- Doctor (workspace health) -------------------------------------
+
+    fn render_integrations(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows: Vec<AnyElement> = if self.state.integration_health.is_empty() {
+            vec![card()
+                .child(muted(
+                    "No integrations probed. Declare one in integrations/<id>/integration.toml \
+                     and click Refresh. See docs/engineering/integrations.md.",
+                ))
+                .into_any_element()]
+        } else {
+            self.state
+                .integration_health
+                .iter()
+                .map(|h| {
+                    let id = h.id.clone();
+                    let dot = if h.healthy { theme::OK } else { theme::DANGER };
+                    let is_bridge = h.kind == warren_types::IntegrationKind::Bridge;
+                    let mut controls = div().flex().flex_row().gap_2();
+                    if is_bridge {
+                        controls = controls
+                            .child(
+                                button(
+                                    SharedString::from(format!("int-up-{id}")),
+                                    "Up",
+                                    theme::OK,
+                                    theme::ON_ACCENT,
+                                )
+                                .on_click({
+                                    let id = id.clone();
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.state.integration_op(DockerOp::Up, id.clone());
+                                        cx.notify();
+                                    })
+                                }),
+                            )
+                            .child(
+                                button(
+                                    SharedString::from(format!("int-down-{id}")),
+                                    "Down",
+                                    theme::DANGER,
+                                    theme::ON_ACCENT,
+                                )
+                                .on_click({
+                                    let id = id.clone();
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.state.integration_op(DockerOp::Down, id.clone());
+                                        cx.notify();
+                                    })
+                                }),
+                            )
+                            .child(
+                                ghost(
+                                    SharedString::from(format!("int-restart-{id}")),
+                                    "Restart",
+                                    theme::GATE,
+                                )
+                                .on_click({
+                                    let id = id.clone();
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.state.integration_op(DockerOp::Restart, id.clone());
+                                        cx.notify();
+                                    })
+                                }),
+                            );
+                    }
+                    controls = controls.child(
+                        ghost(
+                            SharedString::from(format!("int-status-{id}")),
+                            "Probe",
+                            theme::TEXT,
+                        )
+                        .on_click({
+                            let id = id.clone();
+                            cx.listener(move |this, _, _, cx| {
+                                this.state.integration_op(DockerOp::Status, id.clone());
+                                cx.notify();
+                            })
+                        }),
+                    );
+                    card()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            div().w(px(8.)).h(px(8.)).rounded_full().bg(rgb(dot)),
+                                        )
+                                        .child(sel(
+                                            SharedString::from(format!("int-id-{id}")),
+                                            id.clone(),
+                                        ))
+                                        .child(sel_chip(
+                                            SharedString::from(format!("int-kind-{id}")),
+                                            h.kind.label(),
+                                            theme::MUTED,
+                                        )),
+                                )
+                                .child(controls),
+                        )
+                        .child(sel_muted(
+                            SharedString::from(format!("int-detail-{id}")),
+                            h.detail.clone(),
+                        ))
+                        .into_any_element()
+                })
+                .collect()
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(section_title("Integrations — declared adapters + health"))
+                    .child(
+                        button("int-refresh", "Refresh", theme::ACCENT, theme::ON_ACCENT).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.state.refresh_integrations();
+                                cx.notify();
+                            }),
+                        ),
+                    ),
+            )
+            .child(faint(
+                "Spawn + health-check integrations. Bridges supervise a docker compose; \
+                 direct integrations are per-call MCPs.",
+            ))
+            .children(rows)
+    }
 
     fn render_doctor(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let rows: Vec<AnyElement> = match &self.state.doctor_report {
