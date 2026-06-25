@@ -60,10 +60,13 @@ fn parse(manifest: &Path, repo: &Path) -> Result<Integration> {
     let text = std::fs::read_to_string(manifest)?;
     let mut integ: Integration = toml::from_str(&text)
         .map_err(|e| Error::Invalid(format!("{}: {e}", manifest.display())))?;
+    // Store the relative dir with forward slashes so the recorded value is
+    // identical across platforms (Windows would otherwise yield backslashes).
+    // `Path::join` accepts forward slashes on Windows, so consumers are unaffected.
     let dir = manifest
         .parent()
         .and_then(|p| p.strip_prefix(repo).ok())
-        .map(|p| p.to_string_lossy().into_owned());
+        .map(|p| p.to_string_lossy().replace('\\', "/"));
     integ.dir = dir;
     validate(&integ)?;
     Ok(integ)

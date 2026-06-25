@@ -107,8 +107,13 @@ mod tests {
 
     #[test]
     fn absolute_command_resolves_by_existence() {
-        // /bin/sh exists on every supported platform.
-        assert!(command_resolves("/bin/sh"));
+        // Use a path that exists on the host OS: a Unix shell on unix, the
+        // Windows command interpreter on Windows.
+        #[cfg(unix)]
+        let existing = "/bin/sh";
+        #[cfg(windows)]
+        let existing = "C:/Windows/System32/cmd.exe";
+        assert!(command_resolves(existing));
         assert!(!command_resolves("/no/such/binary-xyz"));
     }
 }
