@@ -24,7 +24,7 @@ use gpui::{
 
 use crate::updater::{self, UpdateInfo};
 use selectable_text::sel;
-use state::{AppState, Cadence, LifecycleOp, Pane};
+use state::{AppState, Cadence, FeedReadFilter, LifecycleOp, Pane};
 use text_input::{register_keybindings, TextInput};
 use warren_types::{is_outward, AgentKind, ApprovalState, PromptDelivery, SensorKind, TaskState};
 
@@ -2065,6 +2065,20 @@ impl Warren {
         )
     }
 
+    /// Read/unread filter pills for the Feed pane (All + Read + Unread).
+    fn render_feed_read_filter(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        status_filter_row(
+            "feed-filter",
+            self.state.feed_read_filter,
+            &[
+                ("Unread", FeedReadFilter::Unread),
+                ("Read", FeedReadFilter::Read),
+            ],
+            |this, f, _| this.state.feed_read_filter = f,
+            cx,
+        )
+    }
+
     fn render_task_form(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let checkpoint = self.state.task_checkpoint;
         card()
@@ -2211,10 +2225,17 @@ impl Warren {
 
     fn render_feed(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let query = self.feed_search.read(cx).content();
+        let read_filter = self.state.feed_read_filter;
         let rows =
             self.state
                 .briefs
                 .iter()
+                .filter(|b| {
+                    read_filter.is_none_or(|f| match f {
+                        FeedReadFilter::Read => b.read_at.is_some(),
+                        FeedReadFilter::Unread => b.read_at.is_none(),
+                    })
+                })
                 .filter(|b| matches_query(&query, &[&b.title, &b.body, &b.tags.join(" "), &b.id]))
                 .enumerate()
                 .map(|(ix, b)| {
@@ -2339,12 +2360,13 @@ impl Warren {
                 "Read-only briefs the agent posts for you — recaps, metrics summaries, digests. \
                  Nothing here acts; it is just for you to read.",
             ))
+            .child(self.render_feed_read_filter(cx))
             .child(search_box(&self.feed_search))
             .children(if rows.is_empty() {
                 Some(card().child(muted(if self.state.briefs.is_empty() {
                     "No briefs yet."
                 } else {
-                    "No briefs match the search."
+                    "No briefs match the filter."
                 })))
             } else {
                 None

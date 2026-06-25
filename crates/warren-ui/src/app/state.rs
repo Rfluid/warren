@@ -67,6 +67,14 @@ impl Pane {
     }
 }
 
+/// Read/unread filter for the Feed pane. Paired with the shared status-filter
+/// row, where `None` means "All".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FeedReadFilter {
+    Read,
+    Unread,
+}
+
 /// Cadence mode for the add-schedule form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cadence {
@@ -142,6 +150,8 @@ pub struct AppState {
     pub expanded_briefs: HashSet<String>,
     /// Brief id awaiting a remove confirmation (two-step trash button).
     pub confirm_remove_brief: Option<String>,
+    /// Read/unread filter for the Feed pane (None = show every brief).
+    pub feed_read_filter: Option<FeedReadFilter>,
     pub schedules: Vec<Schedule>,
     pub workflows: Vec<Workflow>,
     /// Workflow ids whose prompt is shown in full (default: truncated + toggle).
@@ -246,6 +256,7 @@ impl AppState {
             briefs: Vec::new(),
             expanded_briefs: HashSet::new(),
             confirm_remove_brief: None,
+            feed_read_filter: None,
             schedules: Vec::new(),
             workflows: Vec::new(),
             expanded_workflows: HashSet::new(),
