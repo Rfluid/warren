@@ -31,13 +31,17 @@ pub enum Pane {
     Mcp,
     Integrations,
     Doctor,
+    // Kept (with render fns + match arms) but unreachable: dropped from `ALL` while
+    // the sensor surface is commented out. See audit task
+    // 2026-06-26-003-comment-out-sensor-surface-cli-mcp-ui-for-now.
+    #[allow(dead_code)]
     Sensors,
     Health,
     Agents,
 }
 
 impl Pane {
-    pub const ALL: [Pane; 11] = [
+    pub const ALL: [Pane; 10] = [
         Pane::Approvals,
         Pane::Tasks,
         Pane::Feed,
@@ -46,7 +50,9 @@ impl Pane {
         Pane::Mcp,
         Pane::Integrations,
         Pane::Doctor,
-        Pane::Sensors,
+        // Sensors tab hidden for now — sensor surface commented out. See audit task
+        // 2026-06-26-003-comment-out-sensor-surface-cli-mcp-ui-for-now.
+        // Pane::Sensors,
         Pane::Health,
         Pane::Agents,
     ];

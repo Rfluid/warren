@@ -174,7 +174,9 @@ pub fn list() -> Value {
             "properties": {"id": {"type": "string"}},
             "required": ["id"]
         })),
-        tool("sensor_list", "List sensors bound to the workspace (what it observes).", json!({"type": "object", "properties": {}})),
+        // sensor surface commented out for now — see audit task
+        // 2026-06-26-003-comment-out-sensor-surface-cli-mcp-ui-for-now.
+        // tool("sensor_list", "List sensors bound to the workspace (what it observes).", json!({"type": "object", "properties": {}})),
         tool("doctor_check", "Run the workspace doctor and return the health report (checks + fixes). Read-only.", json!({"type": "object", "properties": {}})),
         tool("doctor_fix", "Apply a deterministic doctor fix by check id. Internal-only (no outward act, no gate bypass), so it's allowed here.", json!({
             "type": "object",
@@ -450,10 +452,12 @@ pub fn call(eng: &Engine, ws: &str, name: &str, args: &Value) -> Result<String, 
             eng.remove_schedule(ws, req_str(args, "id")?).map_err(map)?;
             Ok("removed".into())
         }
-        "sensor_list" => {
-            let w = eng.get_workspace(ws).map_err(map)?;
-            Ok(to_text(&w.sensors))
-        }
+        // sensor surface commented out for now — see audit task
+        // 2026-06-26-003-comment-out-sensor-surface-cli-mcp-ui-for-now.
+        // "sensor_list" => {
+        //     let w = eng.get_workspace(ws).map_err(map)?;
+        //     Ok(to_text(&w.sensors))
+        // }
         "doctor_check" => Ok(to_text(&eng.doctor(ws).map_err(map)?)),
         "doctor_fix" => {
             let check = req_str(args, "check")?;

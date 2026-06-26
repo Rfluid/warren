@@ -11,7 +11,9 @@ use clap::{Args, Parser, Subcommand};
 use warren_core::approval::{Proposal, Proposed};
 use warren_core::Engine;
 use warren_types::{
-    AgentKind, CustomLaunch, McpServer, PromptDelivery, ScheduleSpec, SensorKind, TaskState,
+    // NOTE: `SensorKind` import commented out with the sensor surface. See
+    // .agent/audit/tasks/2026/06/2026-06-26-003-comment-out-sensor-surface-cli-mcp-ui-for-now/
+    AgentKind, CustomLaunch, McpServer, PromptDelivery, ScheduleSpec, /* SensorKind, */ TaskState,
     WrapPolicy,
 };
 
@@ -38,9 +40,12 @@ enum Command {
     /// Manage agent backends (machine-local, reused across workspaces).
     #[command(subcommand)]
     Agent(AgentCmd),
-    /// Bind / list sensors (what warren observes). Deprecated → see `warren mcp`.
-    #[command(subcommand)]
-    Sensor(SensorCmd),
+    // Sensor surface commented out for now (sensors are wrapped MCP servers →
+    // `warren mcp`). Re-enable per the follow-up audit task:
+    // 2026-06-26-003-comment-out-sensor-surface-cli-mcp-ui-for-now.
+    // /// Bind / list sensors (what warren observes). Deprecated → see `warren mcp`.
+    // #[command(subcommand)]
+    // Sensor(SensorCmd),
     /// Register + wrap upstream MCP servers (sensors/actuators via the proxy gate).
     #[command(subcommand)]
     Mcp(McpCmd),
@@ -172,19 +177,21 @@ enum AgentCmd {
     Default { id: String },
 }
 
-#[derive(Subcommand)]
-enum SensorCmd {
-    /// Bind a sensor to a workspace, scoped to specific channels/chats (F2).
-    Add {
-        workspace: String,
-        /// discord | whatsapp | jira
-        kind: String,
-        /// Scope key (channel id, chat jid, JQL, ...).
-        scope_key: String,
-    },
-    /// List sensors bound to a workspace.
-    List { workspace: String },
-}
+// Sensor surface commented out for now — see audit task
+// 2026-06-26-003-comment-out-sensor-surface-cli-mcp-ui-for-now.
+// #[derive(Subcommand)]
+// enum SensorCmd {
+//     /// Bind a sensor to a workspace, scoped to specific channels/chats (F2).
+//     Add {
+//         workspace: String,
+//         /// discord | whatsapp | jira
+//         kind: String,
+//         /// Scope key (channel id, chat jid, JQL, ...).
+//         scope_key: String,
+//     },
+//     /// List sensors bound to a workspace.
+//     List { workspace: String },
+// }
 
 #[derive(Subcommand)]
 enum McpCmd {
@@ -613,7 +620,7 @@ fn main() -> Result<()> {
     match cli.cmd {
         Command::Workspace(c) => workspace(&mut eng, c)?,
         Command::Agent(c) => agent(&mut eng, c)?,
-        Command::Sensor(c) => sensor(&mut eng, c)?,
+        // Command::Sensor(c) => sensor(&mut eng, c)?,  // sensor surface commented out for now
         Command::Mcp(c) => mcp(&mut eng, c)?,
         Command::Doctor(c) => doctor(&eng, c)?,
         Command::Task(c) => task(&eng, c)?,
@@ -1052,7 +1059,7 @@ fn workspace(eng: &mut Engine, c: WorkspaceCmd) -> Result<()> {
             let name = a.name.clone().unwrap_or_else(|| a.id.clone());
             let ws = eng.add_workspace(&a.id, &name, &a.path, a.agent.as_deref(), a.remote)?;
             println!("added workspace '{}' at {}", ws.id, ws.repo_path);
-            println!("scaffolded + committed. Bind a sensor with `warren sensor add`.");
+            println!("scaffolded + committed. Wrap an upstream MCP server with `warren mcp add`.");
         }
         WorkspaceCmd::List => {
             let list = eng.list_workspaces();
@@ -1137,30 +1144,32 @@ fn agent(eng: &mut Engine, c: AgentCmd) -> Result<()> {
     Ok(())
 }
 
-fn sensor(eng: &mut Engine, c: SensorCmd) -> Result<()> {
-    match c {
-        SensorCmd::Add {
-            workspace,
-            kind,
-            scope_key,
-        } => {
-            let k = SensorKind::parse(&kind)
-                .ok_or_else(|| anyhow::anyhow!("unknown sensor kind: {kind}"))?;
-            eng.bind_sensor(&workspace, k, serde_json::json!({ "scope_key": scope_key }))?;
-            println!("bound {kind} sensor scoped to '{scope_key}' on '{workspace}'");
-        }
-        SensorCmd::List { workspace } => {
-            let w = eng.get_workspace(&workspace)?;
-            if w.sensors.is_empty() {
-                println!("no sensors bound — warren observes nothing here");
-            }
-            for s in &w.sensors {
-                println!("{:<10} {}", s.kind.as_str(), s.scope);
-            }
-        }
-    }
-    Ok(())
-}
+// Sensor surface commented out for now — see audit task
+// 2026-06-26-003-comment-out-sensor-surface-cli-mcp-ui-for-now.
+// fn sensor(eng: &mut Engine, c: SensorCmd) -> Result<()> {
+//     match c {
+//         SensorCmd::Add {
+//             workspace,
+//             kind,
+//             scope_key,
+//         } => {
+//             let k = SensorKind::parse(&kind)
+//                 .ok_or_else(|| anyhow::anyhow!("unknown sensor kind: {kind}"))?;
+//             eng.bind_sensor(&workspace, k, serde_json::json!({ "scope_key": scope_key }))?;
+//             println!("bound {kind} sensor scoped to '{scope_key}' on '{workspace}'");
+//         }
+//         SensorCmd::List { workspace } => {
+//             let w = eng.get_workspace(&workspace)?;
+//             if w.sensors.is_empty() {
+//                 println!("no sensors bound — warren observes nothing here");
+//             }
+//             for s in &w.sensors {
+//                 println!("{:<10} {}", s.kind.as_str(), s.scope);
+//             }
+//         }
+//     }
+//     Ok(())
+// }
 
 fn mcp(eng: &mut Engine, c: McpCmd) -> Result<()> {
     match c {
