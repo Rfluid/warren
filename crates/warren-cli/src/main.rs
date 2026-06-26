@@ -82,8 +82,9 @@ enum Command {
     /// Update warren in place: run the uninstall + install scripts. Inside a
     /// warren source checkout this rebuilds from source (like `just update`);
     /// anywhere else it fetches the scripts from GitHub and runs them in the
-    /// current directory. Extra flags are forwarded to the installer
-    /// (e.g. `warren update --mode release` or `--version v1.2.3`).
+    /// current directory. Extra flags are forwarded to both scripts
+    /// (e.g. `warren update --mode release`, `--version v1.2.3`, or
+    /// `--components cli,ui` to update only a subset of the binaries).
     Update {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
@@ -548,7 +549,10 @@ const INSTALL_URL: &str = "https://raw.githubusercontent.com/Rfluid/warren/main/
 /// `Cargo.toml`) this runs the local scripts, mirroring `just update`:
 /// `./uninstall.sh` then `./install.sh`, which rebuilds from source. Anywhere
 /// else it streams the scripts from GitHub (`curl … | bash`), the README's
-/// two-curl flow. Either way, `args` are forwarded to the installer.
+/// two-curl flow. Either way, `args` are forwarded to both scripts so a
+/// `--components <subset>` selection narrows the uninstall as well as the
+/// install; `uninstall.sh` ignores install-only flags (`--mode`/`--branch`/
+/// `--version`) it doesn't understand.
 fn update(args: Vec<String>) -> Result<()> {
     use std::process::Command as Proc;
 
@@ -561,14 +565,17 @@ fn update(args: Vec<String>) -> Result<()> {
         println!(
             "warren update: source checkout detected — running ./uninstall.sh then ./install.sh"
         );
-        run(Proc::new("bash").arg("./uninstall.sh").current_dir(&cwd))?;
+        run(Proc::new("bash")
+            .arg("./uninstall.sh")
+            .args(&args)
+            .current_dir(&cwd))?;
         run(Proc::new("bash")
             .arg("./install.sh")
             .args(&args)
             .current_dir(&cwd))?;
     } else {
         println!("warren update: fetching install scripts from GitHub…");
-        curl_bash(UNINSTALL_URL, &[], &cwd)?;
+        curl_bash(UNINSTALL_URL, &args, &cwd)?;
         curl_bash(INSTALL_URL, &args, &cwd)?;
     }
     println!("✔ warren update complete.");

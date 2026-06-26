@@ -14,6 +14,10 @@
 # Override detection with WARREN_INSTALL_MODE=source|release or --mode.
 # Build a source checkout from a branch with WARREN_BRANCH=name or --branch name.
 # Pin a specific release with WARREN_VERSION=v1.2.3 or --version v1.2.3.
+#
+# Restrict the operation to a subset of components with WARREN_COMPONENTS or
+# --components (comma-separated: cli,mcp,ui — default: all). Warren ships three
+# binaries: cli=warren, mcp=warren-mcp, ui=warren-ui.
 
 set -euo pipefail
 
@@ -48,6 +52,9 @@ fi
 INSTALL_MODE="${WARREN_INSTALL_MODE:-}"
 WARREN_BRANCH="${WARREN_BRANCH:-}"
 WARREN_VERSION="${WARREN_VERSION:-}"
+WARREN_COMPONENTS="${WARREN_COMPONENTS:-}"
+
+ALL_COMPONENTS="cli mcp ui"
 
 usage() {
     cat <<'EOF'
@@ -57,13 +64,32 @@ Options:
   --mode source|release   Override install mode detection.
   --branch <name>         In source mode, switch to and update this git branch.
   --version <tag>         In release mode, install this release tag (e.g. v1.2.3).
+  --components <list>      Comma-separated subset to install: cli,mcp,ui
+                          (cli=warren, mcp=warren-mcp, ui=warren-ui). Default: all.
   -h, --help              Show this help.
 
 Environment equivalents:
   WARREN_INSTALL_MODE=source|release
   WARREN_BRANCH=<name>
   WARREN_VERSION=v1.2.3
+  WARREN_COMPONENTS=cli,ui
 EOF
+}
+
+# Normalize a comma/space-separated component list to a deduped, validated,
+# space-separated list (preserving cli/mcp/ui order). Exits on unknown tokens.
+normalize_components() {
+    local raw="${1//,/ }" out="" tok comp
+    for tok in $raw; do
+        case "$tok" in
+            cli|mcp|ui) ;;
+            *) echo "error: unknown component '$tok' (valid: cli, mcp, ui)" >&2; exit 1 ;;
+        esac
+    done
+    for comp in $ALL_COMPONENTS; do
+        case " $raw " in *" $comp "*) out="${out:+$out }$comp" ;; esac
+    done
+    printf '%s\n' "$out"
 }
 
 while [ "$#" -gt 0 ]; do
@@ -81,6 +107,11 @@ while [ "$#" -gt 0 ]; do
         --version|-v)
             [ "$#" -ge 2 ] || { echo "error: $1 requires a value" >&2; exit 1; }
             WARREN_VERSION="$2"
+            shift 2
+            ;;
+        --components|-c)
+            [ "$#" -ge 2 ] || { echo "error: $1 requires a value" >&2; exit 1; }
+            WARREN_COMPONENTS="$2"
             shift 2
             ;;
         -h|--help)
@@ -102,6 +133,18 @@ case "$INSTALL_MODE" in
         exit 1
         ;;
 esac
+
+if [ -n "$WARREN_COMPONENTS" ]; then
+    COMPONENTS="$(normalize_components "$WARREN_COMPONENTS")"
+    [ -n "$COMPONENTS" ] || { echo "error: --components selected no components" >&2; exit 1; }
+else
+    COMPONENTS="$ALL_COMPONENTS"
+fi
+
+# Return 0 if component "$1" is in the selected set.
+want_component() {
+    case " $COMPONENTS " in *" $1 "*) return 0 ;; *) return 1 ;; esac
+}
 
 if [ -z "$INSTALL_MODE" ]; then
     if [ -n "$WARREN_BRANCH" ] && [ -n "$WARREN_VERSION" ]; then
@@ -198,8 +241,13 @@ if [ "$INSTALL_MODE" = "source" ]; then
 
     prepare_source_branch
 
-    echo "▸ Building warren (release)…"
-    (cd "$ROOT" && cargo build --release -p warren-cli -p warren-mcp -p warren-ui)
+    BUILD_PKGS=()
+    want_component cli && BUILD_PKGS+=(-p warren-cli)
+    want_component mcp && BUILD_PKGS+=(-p warren-mcp)
+    want_component ui  && BUILD_PKGS+=(-p warren-ui)
+
+    echo "▸ Building warren (release): ${COMPONENTS// /, }…"
+    (cd "$ROOT" && cargo build --release "${BUILD_PKGS[@]}")
 
     STAGING_DIR="$ROOT/target/release"
 else
@@ -245,17 +293,25 @@ fi
 # ── Install the binary ──────────────────────────────────────────────────────────
 
 mkdir -p "$BIN_DIR"
-install -m 755 "$STAGING_DIR/warren" "$BIN_DIR/warren"
-echo "▸ Installed warren to $BIN_DIR"
 
-# The companion binaries: warren-mcp (per-workspace MCP bridge for the agent)
-# and warren-ui (GPUI desktop app). Both are bundled by current source builds
-# and release archives; guarded with -f so installing from an older archive
-# that predates them still succeeds.
-for companion in warren-mcp warren-ui; do
-    if [ -f "$STAGING_DIR/$companion" ]; then
-        install -m 755 "$STAGING_DIR/$companion" "$BIN_DIR/$companion"
-        echo "▸ Installed $companion to $BIN_DIR"
+# Map each selected component to its binary and install it. cli=warren is the
+# core binary (error if it's selected but missing); mcp=warren-mcp (per-workspace
+# MCP bridge for the agent) and ui=warren-ui (GPUI desktop app) are guarded so a
+# selection that an older archive predates is skipped rather than fatal.
+for comp in $COMPONENTS; do
+    case "$comp" in
+        cli) bin="warren" ;;
+        mcp) bin="warren-mcp" ;;
+        ui)  bin="warren-ui" ;;
+    esac
+    if [ -f "$STAGING_DIR/$bin" ]; then
+        install -m 755 "$STAGING_DIR/$bin" "$BIN_DIR/$bin"
+        echo "▸ Installed $bin to $BIN_DIR"
+    elif [ "$comp" = "cli" ]; then
+        echo "error: $bin not found in $STAGING_DIR" >&2
+        exit 1
+    else
+        echo "note: $bin not found in $STAGING_DIR — skipping" >&2
     fi
 done
 
@@ -308,7 +364,7 @@ EOF
     echo "▸ Registered Warren desktop entry ($apps_dir/warren.desktop)"
 }
 
-if [ -f "$BIN_DIR/warren-ui" ]; then
+if want_component ui && [ -f "$BIN_DIR/warren-ui" ]; then
     case "$OS" in
         Linux)  register_desktop_entry_linux ;;
         Darwin) echo "note: for a Launchpad/Spotlight app on macOS, install the .dmg bundle (just package)." ;;

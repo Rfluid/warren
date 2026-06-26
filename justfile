@@ -82,8 +82,9 @@ pre-pr:
 
 # ── Install / release ──────────────────────────────────────────────────
 
-# Build + install the `warren` CLI to ~/.local/bin. Forwards installer
-# flags (e.g. `just install --mode release --version v1.2.3`).
+# Build + install Warren to ~/.local/bin. Forwards installer flags (e.g.
+# `just install --mode release --version v1.2.3`). Restrict to a subset with
+# `--components cli,ui` (default: all of cli,mcp,ui).
 install *args:
     ./install.sh {{args}}
 
@@ -91,21 +92,23 @@ install *args:
 install-windows *args:
     powershell -ExecutionPolicy Bypass -File scripts/install.ps1 {{args}}
 
-# Reinstall on top of an existing install (uninstall, then install).
+# Reinstall on top of an existing install (uninstall, then install). Flags are
+# forwarded to both steps, so `just update --components cli` updates only the CLI.
 update *args:
-    just uninstall
+    just uninstall {{args}}
     just install {{args}}
 
 update-windows *args:
-    just uninstall-windows
+    just uninstall-windows {{args}}
     just install-windows {{args}}
 
-# Remove the installed `warren` binary (workspace data + WARREN_HOME kept).
-uninstall:
-    ./uninstall.sh
+# Remove installed Warren binaries (workspace data + WARREN_HOME kept). Restrict
+# to a subset with `--components cli,ui` (default: all).
+uninstall *args:
+    ./uninstall.sh {{args}}
 
-uninstall-windows:
-    powershell -ExecutionPolicy Bypass -File scripts/uninstall.ps1
+uninstall-windows *args:
+    powershell -ExecutionPolicy Bypass -File scripts/uninstall.ps1 {{args}}
 
 # Bump changed-crate + master-crate versions ahead of a release tag.
 # Forwards flags (e.g. `just prepare-release --dry-run`).

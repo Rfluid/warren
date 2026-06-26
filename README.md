@@ -366,7 +366,12 @@ the scripts from GitHub. Extra flags are forwarded to the installer:
 ```bash
 warren update                       # in place
 warren update --mode release --version v1.2.3
+warren update --components cli,ui   # update only a subset of the binaries
 ```
+
+Pass `--components cli,mcp,ui` (any subset, default all) to `install`/`uninstall`/
+`update` to operate on just those binaries — `cli`=`warren`, `mcp`=`warren-mcp`,
+`ui`=`warren-ui`.
 
 The dependency-free path is **two curls / two `iex`s** — no `cargo`, no `just`,
 no checkout required:

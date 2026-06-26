@@ -2,12 +2,13 @@
 title: Install Warren
 status: current
 version: 0.1.0
-last_updated: 2026-06-17
-last_verified: 2026-06-17
+last_updated: 2026-06-26
+last_verified: 2026-06-26
 source_refs:
   - path: install.sh
   - path: uninstall.sh
   - path: scripts/install.ps1
+  - path: scripts/uninstall.ps1
   - path: justfile
   - path: crates/warren-ui/Cargo.toml
 owner: "@rfluid"
@@ -75,6 +76,23 @@ The installer lays down **three** binaries: `warren` (the CLI), `warren-mcp`
 (`%LOCALAPPDATA%\Programs\Warren` on Windows). `warren` is always installed;
 `warren-mcp` / `warren-ui` are added when present, so installing from an older
 release archive that predates them still succeeds.
+
+### Selecting components
+
+Install (or remove) only a subset with `--components` (or `WARREN_COMPONENTS`),
+a comma-separated list of `cli`, `mcp`, `ui` (`cli`=`warren`,
+`mcp`=`warren-mcp`, `ui`=`warren-ui`). The default is all three. The same flag
+works on `install.sh`, `uninstall.sh`, the PowerShell scripts (`-Components`),
+and the `just install` / `just uninstall` / `just update` recipes.
+
+```bash
+./install.sh --components cli,ui      # CLI + desktop app, skip the MCP server
+just uninstall --components mcp       # remove only warren-mcp
+just update --components cli          # reinstall just the CLI (uninstall + install)
+```
+
+In source mode this also narrows the cargo build to the selected packages, so
+`--components cli` builds and installs only `warren`.
 
 ## Desktop app
 

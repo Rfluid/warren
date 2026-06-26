@@ -15,6 +15,10 @@
     Build a source checkout from a branch with -Branch or $env:WARREN_BRANCH.
     Pin a version with -Version or $env:WARREN_VERSION = 'v1.2.3'.
 
+    Restrict the operation to a subset of components with -Components or
+    $env:WARREN_COMPONENTS (comma-separated: cli,mcp,ui -- default: all;
+    cli=warren, mcp=warren-mcp, ui=warren-ui).
+
     Warren ships three binaries -- warren.exe (CLI), warren-mcp.exe (agent
     MCP bridge), and warren-ui.exe (GPUI desktop app) -- which this installer
     drops into %LOCALAPPDATA%\Programs\Warren. No tray, autostart shortcuts, or
@@ -33,10 +37,27 @@ param(
 
     [string]$Branch,
 
-    [string]$Version
+    [string]$Version,
+
+    [string]$Components
 )
 
 $ErrorActionPreference = 'Stop'
+
+# Map each component to its binary; drives build, install, and process stop.
+$ComponentExe = [ordered]@{ cli = 'warren.exe'; mcp = 'warren-mcp.exe'; ui = 'warren-ui.exe' }
+
+# Normalize a comma/space-separated component list to a deduped, validated array
+# (preserving cli/mcp/ui order). Throws on unknown tokens.
+function Resolve-Components {
+    param([string]$Raw)
+    $valid  = @($ComponentExe.Keys)
+    $tokens = $Raw -split '[,\s]+' | Where-Object { $_ }
+    foreach ($t in $tokens) {
+        if ($t -notin $valid) { throw "unknown component '$t' (valid: cli, mcp, ui)" }
+    }
+    return @($valid | Where-Object { $tokens -contains $_ })
+}
 
 # PowerShell 5.1 defaults to TLS 1.0/1.1 on Windows 10 / Server 2016, which
 # GitHub refuses. Force TLS 1.2 so HTTPS calls below don't fail with an
@@ -70,6 +91,14 @@ if ($ScriptPath) {
 if (-not $Mode) { $Mode = $env:WARREN_INSTALL_MODE }
 if (-not $Branch) { $Branch = $env:WARREN_BRANCH }
 if (-not $Version) { $Version = $env:WARREN_VERSION }
+if (-not $Components) { $Components = $env:WARREN_COMPONENTS }
+
+if ($Components) {
+    $Selected = Resolve-Components $Components
+    if (-not $Selected) { throw "-Components selected no components" }
+} else {
+    $Selected = @($ComponentExe.Keys)
+}
 if ($Mode -and $Mode -notin @('source', 'release')) {
     throw "-Mode must be 'source' or 'release'"
 }
@@ -185,10 +214,15 @@ if ($Mode -eq 'source') {
 
     Set-SourceBranch
 
-    Write-Host "> Building warren (release)..."
+    $buildPkgs = @()
+    if ($Selected -contains 'cli') { $buildPkgs += @('-p', 'warren-cli') }
+    if ($Selected -contains 'mcp') { $buildPkgs += @('-p', 'warren-mcp') }
+    if ($Selected -contains 'ui')  { $buildPkgs += @('-p', 'warren-ui') }
+
+    Write-Host "> Building warren (release): $($Selected -join ', ')..."
     Push-Location $RepoRoot
     try {
-        cargo build --release -p warren-cli -p warren-mcp -p warren-ui
+        cargo build --release @buildPkgs
         if ($LASTEXITCODE -ne 0) {
             throw "cargo build failed. If the linker is missing, install Visual Studio Build Tools from https://visualstudio.microsoft.com/downloads/ and retry."
         }
@@ -237,23 +271,27 @@ else {
 
 # ---- Install binaries --------------------------------------------------------
 
-# Stop any running instance so we can overwrite the .exe files.
-foreach ($proc in @('warren', 'warren-mcp', 'warren-ui')) {
+# Stop any running instance of the selected binaries so we can overwrite them.
+foreach ($comp in $Selected) {
+    $proc = [IO.Path]::GetFileNameWithoutExtension($ComponentExe[$comp])
     Get-Process $proc -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 }
 
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 
-# warren.exe is always present; warren-mcp.exe / warren-ui.exe are bundled by
-# current source builds and release archives, but guarded so installing from an
-# older archive that predates them still succeeds.
-Copy-Item -Force (Join-Path $StageDir 'warren.exe') (Join-Path $InstallDir 'warren.exe')
-Write-Host "> Installed warren.exe to $InstallDir"
-foreach ($bin in @('warren-mcp.exe', 'warren-ui.exe')) {
+# cli=warren.exe is the core binary (error if selected but missing). mcp/ui are
+# bundled by current source builds and release archives, but guarded so a
+# selection that an older archive predates is skipped rather than fatal.
+foreach ($comp in $Selected) {
+    $bin = $ComponentExe[$comp]
     $src = Join-Path $StageDir $bin
     if (Test-Path $src) {
         Copy-Item -Force $src (Join-Path $InstallDir $bin)
         Write-Host "> Installed $bin to $InstallDir"
+    } elseif ($comp -eq 'cli') {
+        throw "$bin not found in $StageDir"
+    } else {
+        Write-Host "note: $bin not found in $StageDir -- skipping"
     }
 }
 
