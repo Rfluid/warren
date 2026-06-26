@@ -2,8 +2,8 @@
 title: Memory index
 status: current
 version: 0.1.0
-last_updated: 2026-06-24
-last_verified: 2026-06-24
+last_updated: 2026-06-26
+last_verified: 2026-06-26
 source_refs: []
 owner: "@rfluid"
 tags: [memory, index]
@@ -28,6 +28,7 @@ tags: [memory, index]
 - [`gpui-multiline-textinput`](patterns/gpui-multiline-textinput.md) — mimic Zed's AutoHeight soft-wrap prompt editor on the custom gpui `TextInput` (`multiline` mode); the `editor` crate isn't portable, but `shape_text` + `WrappedLineLayout` + `with_content_mask` are enough.
 - [`gpui-selectable-readonly-text`](patterns/gpui-selectable-readonly-text.md) — read-only selectable/copyable text without an input: wrap `StyledText` (dodges the request_layout height problem) + selection in `with_element_state`; `sel`/`sel_muted`/`sel_faint`, funnel grep-enforced.
 - [`gpui-inflight-button-spinner`](patterns/gpui-inflight-button-spinner.md) — button "working…" feedback: in-flight flag/map → `cx.notify()` → spawn with a ~400ms timer floor → run → clear → notify; `spinner()` on the active control, dim the rest. `start_refresh` (bool) + `start_integration_op`/`int_button` (per-id map).
+- [`sqlite-dynamic-in-clause`](patterns/sqlite-dynamic-in-clause.md) — multi-value filters take `&[T]` (empty = all) + dynamic `IN (?, …)` via `params_from_iter`; "All = empty collection" unifies UI multi-select / CLI repeatable flag / MCP array. Bind query_map to a local (E0597).
 
 ## Lessons
 - [`sqlite-sys-pin-stable-rust`](lessons/sqlite-sys-pin-stable-rust.md) — pin `libsqlite3-sys =0.35` / `rusqlite 0.37`; newer sys uses unstable `cfg_select!` and won't build on stable rustc.
