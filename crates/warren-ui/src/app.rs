@@ -1176,20 +1176,18 @@ impl Warren {
                 .id(p.label())
                 .px_3()
                 .py_1()
-                .rounded_md()
+                .pb(px(6.))
                 .cursor_pointer()
                 .text_sm()
-                .bg(rgb(if selected {
-                    theme::PANEL
+                .border_b_2()
+                .border_color(rgb(if selected {
+                    theme::ACCENT
                 } else {
                     theme::SURFACE
                 }))
-                .text_color(rgb(if selected {
-                    theme::ACCENT
-                } else {
-                    theme::MUTED
-                }))
-                .hover(|s| s.bg(rgb(theme::PANEL_HOVER)))
+                .text_color(rgb(if selected { theme::TEXT } else { theme::MUTED }))
+                .rounded_t_md()
+                .hover(|s| s.bg(rgb(theme::PANEL)).text_color(rgb(theme::TEXT)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.state.set_pane(p);
                     cx.notify();
@@ -1202,7 +1200,7 @@ impl Warren {
             .flex_col()
             .gap_2()
             .px_4()
-            .py_3()
+            .pt_3()
             .bg(rgb(theme::SURFACE))
             .border_b_1()
             .border_color(rgb(theme::BORDER))
