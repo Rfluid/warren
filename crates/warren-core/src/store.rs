@@ -8,7 +8,8 @@
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::types::Value as SqlValue;
+use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 use warren_types::{
     ApprovalRequest, ApprovalState, Brief, Schedule, ScheduleSpec, SensorCursor, SensorKind, Task,
     TaskState, Workflow, WorkspaceId,
@@ -185,50 +186,54 @@ impl WorkspaceStore {
     }
 
     /// Paginated task list, newest first, optionally filtered by state.
+    /// `states` empty means "every state"; otherwise the union of those states.
     /// `limit <= 0` means "no limit". Used by the CLI/MCP for bounded reads.
     pub fn list_tasks_page(
         &self,
-        state: Option<TaskState>,
+        states: &[TaskState],
         limit: i64,
         offset: i64,
     ) -> Result<Vec<Task>> {
         let ws = self.workspace.clone();
         let lim = if limit <= 0 { -1 } else { limit };
         let off = offset.max(0);
-        let rows = match state {
-            Some(s) => {
-                let mut stmt = self.conn.prepare(
-                    "SELECT * FROM tasks WHERE state=?1 ORDER BY created_at DESC LIMIT ?2 OFFSET ?3",
-                )?;
-                let v = stmt
-                    .query_map(params![state_str(s), lim, off], |r| Ok(row_to_task(r, &ws)))?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                v
-            }
-            None => {
-                let mut stmt = self
-                    .conn
-                    .prepare("SELECT * FROM tasks ORDER BY created_at DESC LIMIT ?1 OFFSET ?2")?;
-                let v = stmt
-                    .query_map(params![lim, off], |r| Ok(row_to_task(r, &ws)))?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                v
-            }
+        let rows = if states.is_empty() {
+            let mut stmt = self
+                .conn
+                .prepare("SELECT * FROM tasks ORDER BY created_at DESC LIMIT ?1 OFFSET ?2")?;
+            let v = stmt
+                .query_map(params![lim, off], |r| Ok(row_to_task(r, &ws)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            v
+        } else {
+            let placeholders = state_placeholders(states.len());
+            let sql = format!(
+                "SELECT * FROM tasks WHERE state IN ({placeholders}) \
+                 ORDER BY created_at DESC LIMIT ? OFFSET ?"
+            );
+            let mut binds = state_binds(states);
+            binds.push(SqlValue::Integer(lim));
+            binds.push(SqlValue::Integer(off));
+            let mut stmt = self.conn.prepare(&sql)?;
+            let v = stmt
+                .query_map(params_from_iter(binds), |r| Ok(row_to_task(r, &ws)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            v
         };
         Ok(rows)
     }
 
     /// Total task count, optionally filtered by state (for pagination headers).
-    pub fn count_tasks(&self, state: Option<TaskState>) -> Result<i64> {
-        let n = match state {
-            Some(s) => self.conn.query_row(
-                "SELECT COUNT(*) FROM tasks WHERE state=?1",
-                params![state_str(s)],
-                |r| r.get(0),
-            )?,
-            None => self
-                .conn
-                .query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get(0))?,
+    /// `states` empty means "every state"; otherwise the union of those states.
+    pub fn count_tasks(&self, states: &[TaskState]) -> Result<i64> {
+        let n = if states.is_empty() {
+            self.conn
+                .query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get(0))?
+        } else {
+            let placeholders = state_placeholders(states.len());
+            let sql = format!("SELECT COUNT(*) FROM tasks WHERE state IN ({placeholders})");
+            self.conn
+                .query_row(&sql, params_from_iter(state_binds(states)), |r| r.get(0))?
         };
         Ok(n)
     }
@@ -900,6 +905,19 @@ fn state_str(s: TaskState) -> &'static str {
 
 fn parse_state(s: &str) -> TaskState {
     TaskState::parse(s).unwrap_or(TaskState::Open)
+}
+
+/// `?, ?, …` of `n` placeholders for an `IN (…)` clause.
+fn state_placeholders(n: usize) -> String {
+    vec!["?"; n].join(", ")
+}
+
+/// State enums as bindable text values, for an `IN (…)` clause.
+fn state_binds(states: &[TaskState]) -> Vec<SqlValue> {
+    states
+        .iter()
+        .map(|s| SqlValue::Text(state_str(*s).to_string()))
+        .collect()
 }
 
 fn approval_state_str(s: ApprovalState) -> &'static str {

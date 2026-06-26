@@ -66,7 +66,7 @@ workspaces — the permission boundary holds by construction.
 
 | Tool | Effect |
 |---|---|
-| `task_list` (state?, limit?, offset?) | List tasks, newest first, paginated. |
+| `task_list` (state?, limit?, offset?) | List tasks, newest first, paginated. `state` is an array of states (union); a bare string also works; omit for all. |
 | `task_get` (id) | One task. |
 | `task_create` (title, detail?, source?, checkpoint?) | New task. |
 | `task_set_state` (id, state) | open / in_progress / done / dropped. |

@@ -2,8 +2,8 @@
 title: "CLI: warren task"
 status: current
 version: 0.1.0
-last_updated: 2026-06-18
-last_verified: 2026-06-18
+last_updated: 2026-06-26
+last_verified: 2026-06-26
 source_refs:
   - path: crates/warren-cli/src/main.rs
   - path: crates/warren-core/src/engine.rs
@@ -43,13 +43,14 @@ Newest first, paginated.
 ```bash
 warren task list work
 warren task list work --state open --limit 20 --offset 0
+warren task list work --state open --state in_progress   # union of states
 # tsk_01HX…     Open         [auto]       Triage inbox
 # [1-20 of 57] — next: --offset 20
 ```
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--state <s>` | all | Filter: `open` \| `in_progress` \| `done` \| `dropped`. |
+| `--state <s>` | all | Filter: `open` \| `in_progress` \| `done` \| `dropped`. Repeatable — pass multiple `--state` for the union; omit for all. |
 | `--limit <n>` | `50` | Max rows (`0` = no limit). |
 | `--offset <n>` | `0` | Rows to skip. |
 

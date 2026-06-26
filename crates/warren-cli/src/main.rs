@@ -245,9 +245,10 @@ enum TaskCmd {
     /// List tasks (newest first, paginated).
     List {
         workspace: String,
-        /// Filter by state: open | in_progress | done | dropped.
+        /// Filter by state: open | in_progress | done | dropped. Repeatable
+        /// (`--state open --state done`); omit for every state.
         #[arg(long)]
-        state: Option<String>,
+        state: Vec<String>,
         /// Max rows to return (0 = no limit).
         #[arg(long, default_value_t = 50)]
         limit: i64,
@@ -1298,13 +1299,11 @@ fn task(eng: &Engine, c: TaskCmd) -> Result<()> {
             limit,
             offset,
         } => {
-            let filter = match state.as_deref() {
-                Some(s) => {
-                    Some(TaskState::parse(s).ok_or_else(|| anyhow::anyhow!("bad state: {s}"))?)
-                }
-                None => None,
-            };
-            let (tasks, total) = eng.list_tasks_page(&workspace, filter, limit, offset)?;
+            let filter = state
+                .iter()
+                .map(|s| TaskState::parse(s).ok_or_else(|| anyhow::anyhow!("bad state: {s}")))
+                .collect::<anyhow::Result<Vec<_>>>()?;
+            let (tasks, total) = eng.list_tasks_page(&workspace, &filter, limit, offset)?;
             if tasks.is_empty() {
                 println!("no tasks");
             }

@@ -34,7 +34,7 @@ pub fn list() -> Value {
         tool("task_list", "List tasks in the workspace, newest first.", json!({
             "type": "object",
             "properties": {
-                "state": {"type": "string", "enum": ["open","in_progress","done","dropped"], "description": "Optional state filter."},
+                "state": {"type": "array", "items": {"type": "string", "enum": ["open","in_progress","done","dropped"]}, "description": "Optional state filter; union of the given states. Omit for every state. A bare string is also accepted."},
                 "limit": {"type": "integer", "description": "Max rows (default 50, 0 = no limit)."},
                 "offset": {"type": "integer", "description": "Rows to skip (default 0)."}
             }
@@ -242,6 +242,24 @@ fn parse_state(s: &str) -> Result<TaskState, String> {
     TaskState::parse(s).ok_or_else(|| format!("bad state '{s}' (open|in_progress|done|dropped)"))
 }
 
+/// Parse the `key` arg as a state filter: a JSON array of state strings, or a
+/// bare string (back-compat). Missing/empty means "every state".
+fn parse_states(args: &Value, key: &str) -> Result<Vec<TaskState>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::String(s)) => Ok(vec![parse_state(s)?]),
+        Some(Value::Array(arr)) => arr
+            .iter()
+            .map(|v| {
+                v.as_str()
+                    .ok_or_else(|| format!("'{key}' array entries must be strings"))
+                    .and_then(parse_state)
+            })
+            .collect(),
+        Some(_) => Err(format!("'{key}' must be a string or array of strings")),
+    }
+}
+
 /// Parse a Custom agent's prompt-delivery spec: `positional` (default), `stdin`,
 /// `env`, or `flag:<flag>` (e.g. `flag:-p`).
 fn parse_prompt_delivery(s: &str) -> PromptDelivery {
@@ -276,13 +294,10 @@ pub fn call(eng: &Engine, ws: &str, name: &str, args: &Value) -> Result<String, 
     let map = |e: warren_core::error::Error| e.to_string();
     match name {
         "task_list" => {
-            let state = match opt_str(args, "state") {
-                Some(s) => Some(parse_state(s)?),
-                None => None,
-            };
+            let states = parse_states(args, "state")?;
             let limit = i64_or(args, "limit", 50);
             let offset = i64_or(args, "offset", 0);
-            let (tasks, total) = eng.list_tasks_page(ws, state, limit, offset).map_err(map)?;
+            let (tasks, total) = eng.list_tasks_page(ws, &states, limit, offset).map_err(map)?;
             Ok(
                 json!({"tasks": tasks, "total": total, "offset": offset, "limit": limit})
                     .to_string(),

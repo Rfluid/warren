@@ -162,19 +162,20 @@ impl Engine {
             .ok_or_else(|| Error::TaskNotFound(id.to_string()))
     }
 
-    /// Paginated task list (newest first), optionally filtered by state.
-    /// Returns `(page, total)`; `limit <= 0` means no limit.
+    /// Paginated task list (newest first), filtered by state. `states` empty
+    /// means every state; otherwise the union of those states. Returns
+    /// `(page, total)`; `limit <= 0` means no limit.
     pub fn list_tasks_page(
         &self,
         ws: &str,
-        state: Option<TaskState>,
+        states: &[TaskState],
         limit: i64,
         offset: i64,
     ) -> Result<(Vec<Task>, i64)> {
         let store = self.store(ws)?;
         Ok((
-            store.list_tasks_page(state, limit, offset)?,
-            store.count_tasks(state)?,
+            store.list_tasks_page(states, limit, offset)?,
+            store.count_tasks(states)?,
         ))
     }
 

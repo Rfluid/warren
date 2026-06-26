@@ -128,23 +128,25 @@ pub struct AppState {
 
     // Snapshot of the selected workspace (reloaded on every action).
     pub approvals: Vec<ApprovalRequest>,
-    /// Status filter for the Approvals pane (None = every state). Defaults to
-    /// Pending so the queue opens on what is waiting on you.
-    pub approval_status_filter: Option<ApprovalState>,
+    /// Status filter for the Approvals pane (empty = every state); multi-select,
+    /// the union of the chosen states. Defaults to Pending so the queue opens on
+    /// what is waiting on you.
+    pub approval_status_filter: Vec<ApprovalState>,
     pub tasks: Vec<Task>,
     /// Task ids whose detail is shown in full (default: truncated with a
     /// "…more" toggle). Keyed by id so the choice survives reloads.
     pub expanded_tasks: HashSet<String>,
-    /// Status filter for the Tasks pane (None = show every state).
-    pub task_status_filter: Option<TaskState>,
+    /// Status filter for the Tasks pane (empty = every state); multi-select.
+    pub task_status_filter: Vec<TaskState>,
     /// Feed briefs for the selected workspace (newest first).
     pub briefs: Vec<Brief>,
     /// Brief ids whose body is shown in full (default: truncated + toggle).
     pub expanded_briefs: HashSet<String>,
     /// Brief id awaiting a remove confirmation (two-step trash button).
     pub confirm_remove_brief: Option<String>,
-    /// Read/unread filter for the Feed pane (None = show every brief).
-    pub feed_read_filter: Option<FeedReadFilter>,
+    /// Read/unread filter for the Feed pane (empty = show every brief);
+    /// multi-select.
+    pub feed_read_filter: Vec<FeedReadFilter>,
     pub schedules: Vec<Schedule>,
     pub workflows: Vec<Workflow>,
     /// Workflow ids whose prompt is shown in full (default: truncated + toggle).
@@ -241,14 +243,14 @@ impl AppState {
             agent_form_interactive: true,
             agent_form_prompt: PromptDelivery::Positional,
             approvals: Vec::new(),
-            approval_status_filter: Some(ApprovalState::Pending),
+            approval_status_filter: vec![ApprovalState::Pending],
             tasks: Vec::new(),
             expanded_tasks: HashSet::new(),
-            task_status_filter: None,
+            task_status_filter: Vec::new(),
             briefs: Vec::new(),
             expanded_briefs: HashSet::new(),
             confirm_remove_brief: None,
-            feed_read_filter: None,
+            feed_read_filter: Vec::new(),
             schedules: Vec::new(),
             workflows: Vec::new(),
             expanded_workflows: HashSet::new(),

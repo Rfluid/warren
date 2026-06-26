@@ -478,13 +478,29 @@ fn matches_query(query: &str, fields: &[&str]) -> bool {
     fields.iter().any(|f| f.to_lowercase().contains(&q))
 }
 
+/// Toggle a multi-select filter: `None` is the "All" pill (clears the set);
+/// `Some(v)` flips `v`'s membership (select if absent, deselect if present).
+/// Empty `selected` means "All".
+fn toggle_filter<T: PartialEq>(selected: &mut Vec<T>, value: Option<T>) {
+    match value {
+        None => selected.clear(),
+        Some(v) => match selected.iter().position(|x| *x == v) {
+            Some(pos) => {
+                selected.remove(pos);
+            }
+            None => selected.push(v),
+        },
+    }
+}
+
 /// A segmented status-filter row à la the Tasks pane: an "All" pill followed by
-/// one pill per `options` entry. `current` is the active state (None = All);
-/// clicking a pill calls `set` with the chosen filter. `id_prefix` namespaces
-/// the pill element ids. Shared by the Tasks and Approvals panes.
+/// one pill per `options` entry. Multi-select: `selected` is the active set
+/// (empty = All). Clicking a pill calls `set` with the chosen value (`None` for
+/// "All", `Some(t)` to toggle that state) — pair it with [`toggle_filter`].
+/// `id_prefix` namespaces the pill element ids.
 fn status_filter_row<T: Copy + PartialEq + 'static>(
     id_prefix: &'static str,
-    current: Option<T>,
+    selected: &[T],
     options: &[(&'static str, T)],
     set: impl Fn(&mut Warren, Option<T>, &mut Context<Warren>) + Clone + 'static,
     cx: &mut Context<Warren>,
@@ -498,7 +514,12 @@ fn status_filter_row<T: Copy + PartialEq + 'static>(
         .into_iter()
         .enumerate()
         .map(|(ix, (label, value))| {
-            let active = current == value;
+            // "All" is active only when nothing is selected; each state pill is
+            // active when it's in the set.
+            let active = match value {
+                None => selected.is_empty(),
+                Some(v) => selected.contains(&v),
+            };
             let set = set.clone();
             div()
                 .id((id_prefix, ix))
@@ -1174,6 +1195,7 @@ impl Warren {
             };
             div()
                 .id(p.label())
+                .flex_shrink_0()
                 .px_3()
                 .py_1()
                 .pb(px(6.))
@@ -1229,7 +1251,15 @@ impl Warren {
                             .on_click(cx.listener(|this, _, _, cx| this.start_refresh(cx))),
                     ),
             )
-            .child(div().flex().flex_row().gap_2().children(tabs))
+            .child(
+                div()
+                    .id("pane-tabs")
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .overflow_x_scroll()
+                    .children(tabs),
+            )
     }
 
     /// Optional count badge for a pane tab.
@@ -1657,12 +1687,12 @@ impl Warren {
     fn render_approvals(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let editing = self.state.editing_draft_id.clone();
         let query = self.appr_search.read(cx).content();
-        let status_filter = self.state.approval_status_filter;
+        let status_filter = &self.state.approval_status_filter;
         let rows = self
             .state
             .approvals
             .iter()
-            .filter(|a| status_filter.is_none_or(|st| a.state == st))
+            .filter(|a| status_filter.is_empty() || status_filter.contains(&a.state))
             .filter(|a| {
                 matches_query(
                     &query,
@@ -1857,12 +1887,12 @@ impl Warren {
 
     fn render_tasks(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let query = self.task_search.read(cx).content();
-        let status_filter = self.state.task_status_filter;
+        let status_filter = &self.state.task_status_filter;
         let rows = self
             .state
             .tasks
             .iter()
-            .filter(|t| status_filter.is_none_or(|st| t.state == st))
+            .filter(|t| status_filter.is_empty() || status_filter.contains(&t.state))
             .filter(|t| matches_query(&query, &[&t.title, &t.detail, &t.id]))
             .enumerate()
             .map(|(ix, t)| {
@@ -2032,14 +2062,14 @@ impl Warren {
     fn render_task_status_filter(&self, cx: &mut Context<Self>) -> impl IntoElement {
         status_filter_row(
             "task-filter",
-            self.state.task_status_filter,
+            &self.state.task_status_filter,
             &[
                 ("Open", TaskState::Open),
                 ("Doing", TaskState::InProgress),
                 ("Done", TaskState::Done),
                 ("Dropped", TaskState::Dropped),
             ],
-            |this, st, _| this.state.task_status_filter = st,
+            |this, st, _| toggle_filter(&mut this.state.task_status_filter, st),
             cx,
         )
     }
@@ -2048,7 +2078,7 @@ impl Warren {
     fn render_approval_status_filter(&self, cx: &mut Context<Self>) -> impl IntoElement {
         status_filter_row(
             "appr-filter",
-            self.state.approval_status_filter,
+            &self.state.approval_status_filter,
             &[
                 ("Pending", ApprovalState::Pending),
                 ("Approved", ApprovalState::Approved),
@@ -2056,7 +2086,7 @@ impl Warren {
                 ("Rejected", ApprovalState::Rejected),
                 ("Forbidden", ApprovalState::Forbidden),
             ],
-            |this, st, _| this.state.approval_status_filter = st,
+            |this, st, _| toggle_filter(&mut this.state.approval_status_filter, st),
             cx,
         )
     }
@@ -2065,12 +2095,12 @@ impl Warren {
     fn render_feed_read_filter(&self, cx: &mut Context<Self>) -> impl IntoElement {
         status_filter_row(
             "feed-filter",
-            self.state.feed_read_filter,
+            &self.state.feed_read_filter,
             &[
                 ("Unread", FeedReadFilter::Unread),
                 ("Read", FeedReadFilter::Read),
             ],
-            |this, f, _| this.state.feed_read_filter = f,
+            |this, f, _| toggle_filter(&mut this.state.feed_read_filter, f),
             cx,
         )
     }
@@ -2221,16 +2251,17 @@ impl Warren {
 
     fn render_feed(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let query = self.feed_search.read(cx).content();
-        let read_filter = self.state.feed_read_filter;
+        let read_filter = &self.state.feed_read_filter;
         let rows =
             self.state
                 .briefs
                 .iter()
                 .filter(|b| {
-                    read_filter.is_none_or(|f| match f {
-                        FeedReadFilter::Read => b.read_at.is_some(),
-                        FeedReadFilter::Unread => b.read_at.is_none(),
-                    })
+                    read_filter.is_empty()
+                        || read_filter.iter().any(|f| match f {
+                            FeedReadFilter::Read => b.read_at.is_some(),
+                            FeedReadFilter::Unread => b.read_at.is_none(),
+                        })
                 })
                 .filter(|b| matches_query(&query, &[&b.title, &b.body, &b.tags.join(" "), &b.id]))
                 .enumerate()
