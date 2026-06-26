@@ -521,6 +521,8 @@ impl Engine {
         wake: bool,
     ) -> Result<Schedule> {
         let agent_ref = self.check_agent_ref(agent_ref)?;
+        scheduler::validate_expr(&spec.expr)
+            .map_err(|e| Error::Invalid(format!("invalid cron expression: {e}")))?;
         let store = self.store(ws)?;
         // Reject a schedule that points at a workflow that doesn't exist.
         if store.get_workflow(workflow_id)?.is_none() {
@@ -1003,7 +1005,7 @@ mod tests {
             .add_schedule(
                 "work",
                 "nightly",
-                ScheduleSpec::DailyAt { hour: 3, minute: 0 },
+                ScheduleSpec::new("0 3 * * *"),
                 &wf.id,
                 None,
                 true,
@@ -1051,7 +1053,7 @@ mod tests {
             .add_schedule(
                 "work",
                 "nightly",
-                ScheduleSpec::EveryMinutes { minutes: 30 },
+                ScheduleSpec::new("*/30 * * * *"),
                 &wf.id,
                 Some("claude".into()),
                 false,

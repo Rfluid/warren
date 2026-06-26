@@ -2,8 +2,8 @@
 title: "warren-mcp — the agent's tool surface"
 status: current
 version: 0.1.0
-last_updated: 2026-06-24
-last_verified: 2026-06-24
+last_updated: 2026-06-26
+last_verified: 2026-06-26
 source_refs:
   - path: crates/warren-mcp/src/main.rs
   - path: crates/warren-mcp/src/tools.rs
@@ -80,7 +80,7 @@ workspaces — the permission boundary holds by construction.
 | `queue_show` (id) | One approval request. |
 | `queue_edit` (id, draft?, payload?, reason?) | **Revise** a still-pending request in place. Stays pending — not an approve, sends nothing. Actuator/state not editable. |
 | `schedule_list` | List schedules. |
-| `schedule_add` (name, command, every_minutes? \| daily_at?) | Add a schedule. |
+| `schedule_add` (name, workflow_id, cron, agent?, wake?) | Add a workflow schedule using a five-field UTC cron expression. |
 | `schedule_remove` (id) | Remove a schedule. |
 | `sensor_list` | Registered MCP servers / sensors (read). |
 | `sync_status` | Git status. |

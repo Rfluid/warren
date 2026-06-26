@@ -26,6 +26,10 @@ uuid = { version = "1", features = ["v4"] }
 # process launched without $HOME never shadows the registry with a cwd-relative
 # `./.warren`. See `Registry::default_home`.
 dirs = "5"
+# 5-field cron expression parsing and scheduling.
+cron = "0.12"
+# DateTime conversions for cron evaluation (timestamp ↔ DateTime<Utc>).
+chrono = "0.4"
 
 [dev-dependencies]
 tempfile = "3"

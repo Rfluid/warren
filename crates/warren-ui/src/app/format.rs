@@ -4,6 +4,7 @@
 //! `warren-types`), so we format without a date library: relative ages for the
 //! UI, a compact `HH:MM` for schedule specs.
 
+use warren_core::scheduler;
 use warren_types::{ApprovalRequest, Schedule, ScheduleSpec};
 
 /// Current wall-clock as unix seconds (UTC). The UI's only clock read.
@@ -42,12 +43,9 @@ pub fn until(ts: i64) -> String {
     }
 }
 
-/// Compact label for a schedule's cadence: "every 10m", "daily 07:00 UTC".
+/// Compact label for a schedule's cadence: the cron expression itself.
 pub fn spec_label(spec: &ScheduleSpec) -> String {
-    match *spec {
-        ScheduleSpec::EveryMinutes { minutes } => format!("every {minutes}m"),
-        ScheduleSpec::DailyAt { hour, minute } => format!("daily {hour:02}:{minute:02} UTC"),
-    }
+    spec.expr.clone()
 }
 
 /// When a schedule next fires, as a relative label (or "disabled").
@@ -55,8 +53,8 @@ pub fn next_run_label(s: &Schedule) -> String {
     if !s.enabled {
         return "disabled".into();
     }
-    let now = now_secs();
-    until(s.spec.next_run(s.last_run, now))
+    let after = s.last_run.unwrap_or(0);
+    until(scheduler::next_run(&s.spec, after))
 }
 
 /// One-line summary of an approval's payload, keyed off the actuator. Outward

@@ -24,7 +24,7 @@ use gpui::{
 
 use crate::updater::{self, UpdateInfo};
 use selectable_text::sel;
-use state::{AppState, Cadence, FeedReadFilter, LifecycleOp, Pane};
+use state::{AppState, FeedReadFilter, LifecycleOp, Pane};
 use text_input::{register_keybindings, TextInput};
 use warren_types::{is_outward, AgentKind, ApprovalState, PromptDelivery, SensorKind, TaskState};
 
@@ -269,8 +269,7 @@ struct Warren {
 
     // Add-schedule form.
     sched_name: Entity<TextInput>,
-    sched_every: Entity<TextInput>,
-    sched_daily: Entity<TextInput>,
+    sched_cron: Entity<TextInput>,
 
     // Bind-sensor form.
     sensor_scope: Entity<TextInput>,
@@ -354,8 +353,7 @@ impl Warren {
             edit_wf_command: mk_multi(cx, "prompt/command for the agent", 2, 8),
             edit_wf_args: mk(cx, "extra agent flags (space-separated, optional)"),
             sched_name: mk(cx, "name (e.g. nightly dep update)"),
-            sched_every: mk(cx, "minutes"),
-            sched_daily: mk(cx, "HH:MM"),
+            sched_cron: mk(cx, "cron expression (e.g. 30 9 * * *)"),
             sensor_scope: mk(cx, "channel id / chat jid / JQL"),
             mcp_id: mk(cx, "id (e.g. whatsapp)"),
             mcp_command: mk(cx, "launch command (e.g. whatsapp-mcp)"),
@@ -2839,7 +2837,6 @@ impl Warren {
     }
 
     fn render_schedule_form(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let every = self.state.schedule_cadence == Cadence::EveryMinutes;
         card()
             .child(section_title("New schedule"))
             .child(field("Name", &self.sched_name))
@@ -2849,12 +2846,7 @@ impl Warren {
                 "Workflow's agent",
                 cx,
             ))
-            .child(self.render_cadence_picker(cx))
-            .child(if every {
-                self.cadence_value_field("Run every", &self.sched_every, "minutes")
-            } else {
-                self.cadence_value_field("Time of day", &self.sched_daily, "24-hour clock, UTC")
-            })
+            .child(field("Cron (UTC)", &self.sched_cron))
             .child(self.render_wake_toggle(cx))
             .child(
                 div()
@@ -2866,20 +2858,12 @@ impl Warren {
                             cx.listener(|this, _, _, cx| {
                                 let name = this.sched_name.read(cx).content();
                                 let workflow_id = this.state.schedule_workflow_id.clone();
-                                let cadence = this.state.schedule_cadence;
-                                let every = this.sched_every.read(cx).content();
-                                let daily = this.sched_daily.read(cx).content();
+                                let cron = this.sched_cron.read(cx).content();
                                 let wake = this.state.schedule_wake;
-                                this.state.add_schedule(
-                                    name,
-                                    workflow_id,
-                                    cadence,
-                                    every,
-                                    daily,
-                                    wake,
-                                );
+                                this.state.add_schedule(name, workflow_id, cron, wake);
                                 if !this.state.status_is_error {
                                     this.sched_name.update(cx, |i, cx| i.clear(cx));
+                                    this.sched_cron.update(cx, |i, cx| i.clear(cx));
                                     this.state.schedule_wake = false;
                                     this.state.schedule_workflow_id = None;
                                 }
@@ -3114,65 +3098,6 @@ impl Warren {
             .child(div().flex().flex_row().flex_wrap().gap_2().children(pills))
     }
 
-    /// Segmented toggle for the schedule cadence (filled selected pill).
-    fn render_cadence_picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let every = self.state.schedule_cadence == Cadence::EveryMinutes;
-        let seg = |id: &'static str,
-                   label: &'static str,
-                   active: bool,
-                   cadence: Cadence,
-                   cx: &mut Context<Self>| {
-            div()
-                .id(id)
-                .flex_1()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_center()
-                .px_3()
-                .py_1()
-                .rounded_md()
-                .cursor_pointer()
-                .text_sm()
-                .bg(rgb(if active { theme::ACCENT } else { theme::PANEL }))
-                .text_color(rgb(if active {
-                    theme::ON_ACCENT
-                } else {
-                    theme::MUTED
-                }))
-                .when(!active, |s| s.hover(|s| s.bg(rgb(theme::PANEL_HOVER))))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.state.schedule_cadence = cadence;
-                    cx.notify();
-                }))
-                .child(label)
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(faint("Cadence"))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap_1()
-                    .p(px(2.))
-                    .rounded_md()
-                    .bg(rgb(theme::PANEL))
-                    .border_1()
-                    .border_color(rgb(theme::BORDER))
-                    .child(seg(
-                        "cad-every",
-                        "Every N minutes",
-                        every,
-                        Cadence::EveryMinutes,
-                        cx,
-                    ))
-                    .child(seg("cad-daily", "Daily at", !every, Cadence::DailyAt, cx)),
-            )
-    }
-
     /// Wake-from-suspend toggle pill for the add-schedule form. When on, the
     /// run gets armed by an RTC-wake system unit (`warren timer wake-sync`).
     fn render_wake_toggle(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3208,24 +3133,6 @@ impl Warren {
             .child(muted(
                 "Needs `warren timer wake-sync` (sudo). Wakes from suspend only.",
             ))
-    }
-
-    /// A labelled, width-capped value field with a trailing unit/hint.
-    fn cadence_value_field(&self, label: &str, input: &Entity<TextInput>, suffix: &str) -> Div {
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(faint(label.to_string()))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .child(div().w(px(140.)).child(input.clone()))
-                    .child(muted(suffix.to_string())),
-            )
     }
 
     // ---- MCP servers (the proxy gate) ----------------------------------

@@ -432,16 +432,16 @@ enum WorkflowCmd {
 
 #[derive(Subcommand)]
 enum ScheduleCmd {
-    /// Add a schedule that runs a workflow: --every-minutes N or --daily-at HH:MM.
+    /// Add a schedule that runs a workflow on a cron expression (UTC, 5-field).
+    /// Example: --cron "30 9 * * *" fires daily at 09:30 UTC.
     Add {
         workspace: String,
         name: String,
         /// Id of the workflow this schedule runs.
         workflow_id: String,
-        #[arg(long, conflicts_with = "daily_at")]
-        every_minutes: Option<u64>,
+        /// Standard 5-field cron expression (min hour dom month dow, UTC).
         #[arg(long)]
-        daily_at: Option<String>,
+        cron: String,
         /// Agent backend id to run this schedule (default: the workflow's, then
         /// the workspace's agent).
         #[arg(long)]
@@ -704,16 +704,39 @@ const WAKE_TIMER_UNIT: &str = "warren-wake.timer";
 const WAKE_SERVICE_UNIT: &str = "warren-wake.service";
 const SYSTEM_UNIT_DIR: &str = "/etc/systemd/system";
 
-/// One `OnCalendar=` value for a schedule. Daily times are UTC (warren stores
-/// them in UTC); every-N-minutes maps to a stepped minute spec (best-effort —
-/// waking the box every few minutes is rarely what you want).
+/// Convert a standard 5-field cron expression to a systemd `OnCalendar=` value.
+/// Handles the common cases: `M H * * *` → `*-*-* H:M:00 UTC`,
+/// `*/N * * * *` → `*:0/N:00`. Falls back to minutely for unsupported patterns.
 fn on_calendar(spec: &ScheduleSpec) -> String {
-    match *spec {
-        ScheduleSpec::DailyAt { hour, minute } => {
-            format!("*-*-* {hour:02}:{minute:02}:00 UTC")
-        }
-        ScheduleSpec::EveryMinutes { minutes } => format!("*:0/{}", minutes.max(1)),
+    let fields: Vec<&str> = spec.expr.split_whitespace().collect();
+    if fields.len() != 5 {
+        return "*-*-* *:*:00".into();
     }
+    let (min, hour, _dom, _month, dow) = (fields[0], fields[1], fields[2], fields[3], fields[4]);
+
+    // Every N minutes: "*/N * * * *"
+    if let Some(n) = min.strip_prefix("*/") {
+        if hour == "*" {
+            return format!("*:0/{n}:00");
+        }
+    }
+
+    // Exact minute + exact hour (daily or specific weekday): "M H * * [*|DOW]"
+    if let (Ok(m), Ok(h)) = (min.parse::<u8>(), hour.parse::<u8>()) {
+        let time = format!("{h:02}:{m:02}:00 UTC");
+        if dow == "*" {
+            return format!("*-*-* {time}");
+        }
+        let day_names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+        if let Ok(d) = dow.parse::<usize>() {
+            if d < 7 {
+                return format!("{} *-*-* {}", day_names[d], time);
+            }
+        }
+    }
+
+    // Fallback: every minute (harmless over-wake, user has a complex expression)
+    "*-*-* *:*:00".into()
 }
 
 /// Install / remove / inspect the systemd user timer that drives `warren tick`,
@@ -1562,19 +1585,11 @@ fn schedule(eng: &Engine, c: ScheduleCmd) -> Result<()> {
             workspace,
             name,
             workflow_id,
-            every_minutes,
-            daily_at,
+            cron,
             agent,
             wake,
         } => {
-            let spec = match (every_minutes, daily_at) {
-                (Some(m), None) => ScheduleSpec::EveryMinutes { minutes: m },
-                (None, Some(hhmm)) => {
-                    let (h, m) = parse_hhmm(&hhmm)?;
-                    ScheduleSpec::DailyAt { hour: h, minute: m }
-                }
-                _ => anyhow::bail!("pass exactly one of --every-minutes or --daily-at HH:MM"),
-            };
+            let spec = ScheduleSpec::new(cron);
             let s = eng.add_schedule(&workspace, &name, spec, &workflow_id, agent, wake)?;
             println!(
                 "added schedule {} — {} (workflow {})",
@@ -1729,13 +1744,6 @@ fn print_page_footer(shown: usize, total: i64, offset: i64) {
         };
         println!("[{from}-{to} of {total}]{hint}");
     }
-}
-
-fn parse_hhmm(s: &str) -> Result<(u8, u8)> {
-    let (h, m) = s
-        .split_once(':')
-        .ok_or_else(|| anyhow::anyhow!("expected HH:MM, got {s}"))?;
-    Ok((h.parse()?, m.parse()?))
 }
 
 /// Parse a Custom agent's prompt-delivery spec: `positional` (default), `stdin`,

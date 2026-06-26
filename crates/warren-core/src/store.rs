@@ -826,12 +826,31 @@ fn row_to_approval(r: &rusqlite::Row, ws: &WorkspaceId) -> rusqlite::Result<Appr
 
 fn row_to_schedule(r: &rusqlite::Row, ws: &WorkspaceId) -> rusqlite::Result<Schedule> {
     let spec_str: String = r.get("spec")?;
+    let spec = serde_json::from_str::<ScheduleSpec>(&spec_str)
+        .or_else(|_| -> serde_json::Result<ScheduleSpec> {
+            // Legacy on-disk format: {"every_minutes":{"minutes":N}} or
+            // {"daily_at":{"hour":H,"minute":M}} — convert to 5-field cron.
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "snake_case")]
+            enum Legacy {
+                EveryMinutes { minutes: u64 },
+                DailyAt { hour: u8, minute: u8 },
+            }
+            serde_json::from_str::<Legacy>(&spec_str).map(|l| match l {
+                Legacy::EveryMinutes { minutes } => {
+                    ScheduleSpec::new(format!("*/{} * * * *", minutes.max(1)))
+                }
+                Legacy::DailyAt { hour, minute } => {
+                    ScheduleSpec::new(format!("{minute} {hour} * * *"))
+                }
+            })
+        })
+        .unwrap_or_else(|_| ScheduleSpec::new("0 * * * *")); // fallback: hourly
     Ok(Schedule {
         id: r.get("id")?,
         workspace: ws.clone(),
         name: r.get("name")?,
-        spec: serde_json::from_str::<ScheduleSpec>(&spec_str)
-            .unwrap_or(ScheduleSpec::EveryMinutes { minutes: 60 }),
+        spec,
         workflow_id: r.get("workflow_id")?,
         // `agent_ref` may be absent on a DB created before the column existed.
         agent_ref: r.get::<_, Option<String>>("agent_ref").unwrap_or(None),
@@ -995,7 +1014,7 @@ mod tests {
         assert_eq!(s.name, "nightly");
         assert_eq!(s.workflow_id, wf.id, "schedule references the new workflow");
         assert_eq!(s.last_run, Some(42), "last_run preserved");
-        assert!(matches!(s.spec, ScheduleSpec::EveryMinutes { minutes: 60 }));
+        assert_eq!(s.spec.expr, "*/60 * * * *");
 
         // Re-opening is idempotent — no duplicate workflow.
         drop(store);
@@ -1031,12 +1050,6 @@ mod tests {
         let schedules = store.list_schedules().unwrap();
         assert_eq!(schedules.len(), 1);
         assert_eq!(schedules[0].workflow_id, workflows[0].id);
-        assert!(matches!(
-            schedules[0].spec,
-            ScheduleSpec::DailyAt {
-                hour: 3,
-                minute: 30
-            }
-        ));
+        assert_eq!(schedules[0].spec.expr, "30 3 * * *");
     }
 }

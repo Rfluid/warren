@@ -75,13 +75,6 @@ pub enum FeedReadFilter {
     Unread,
 }
 
-/// Cadence mode for the add-schedule form.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Cadence {
-    EveryMinutes,
-    DailyAt,
-}
-
 /// Lifecycle operations on an integration (the Integrations pane buttons).
 /// `Status` just re-probes; the rest drive `warren-core`'s integration lifecycle
 /// (a docker compose for a `bridge`, a no-op for a `direct` integration).
@@ -175,7 +168,6 @@ pub struct AppState {
     /// Schedule id awaiting a remove confirmation (the trash button was clicked
     /// once; the row shows confirm/cancel until acted on). None = nothing armed.
     pub confirm_remove_schedule: Option<String>,
-    pub schedule_cadence: Cadence,
     /// Wake-from-suspend toggle for the add-schedule form.
     pub schedule_wake: bool,
     /// Workflow chosen in the add-schedule form (the schedule runs it).
@@ -269,7 +261,6 @@ impl AppState {
             task_checkpoint: false,
             schedule_form_open: false,
             confirm_remove_schedule: None,
-            schedule_cadence: Cadence::EveryMinutes,
             schedule_wake: false,
             schedule_workflow_id: None,
             schedule_agent: None,
@@ -699,9 +690,7 @@ impl AppState {
         &mut self,
         name: String,
         workflow_id: Option<String>,
-        cadence: Cadence,
-        every_minutes: String,
-        daily_at: String,
+        cron: String,
         wake: bool,
     ) {
         let ws = match self.require_ws() {
@@ -714,16 +703,10 @@ impl AppState {
         let Some(workflow_id) = workflow_id else {
             return self.fail("pick a workflow for the schedule to run");
         };
-        let spec = match cadence {
-            Cadence::EveryMinutes => match every_minutes.trim().parse::<u64>() {
-                Ok(m) if m > 0 => ScheduleSpec::EveryMinutes { minutes: m },
-                _ => return self.fail("every-minutes must be a positive number"),
-            },
-            Cadence::DailyAt => match parse_hhmm(daily_at.trim()) {
-                Some((h, m)) => ScheduleSpec::DailyAt { hour: h, minute: m },
-                None => return self.fail("daily-at must be HH:MM (24h UTC)"),
-            },
-        };
+        if cron.trim().is_empty() {
+            return self.fail("cron expression is required (e.g. */5 * * * *)");
+        }
+        let spec = ScheduleSpec::new(cron.trim().to_string());
         let name = name.trim().to_string();
         let agent = self.schedule_agent.clone();
         self.act(move |eng| {
@@ -1219,11 +1202,4 @@ impl AppState {
         self.reload();
         self.run_doctor();
     }
-}
-
-fn parse_hhmm(s: &str) -> Option<(u8, u8)> {
-    let (h, m) = s.split_once(':')?;
-    let h: u8 = h.parse().ok()?;
-    let m: u8 = m.parse().ok()?;
-    (h < 24 && m < 60).then_some((h, m))
 }

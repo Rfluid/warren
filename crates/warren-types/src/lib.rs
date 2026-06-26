@@ -910,52 +910,18 @@ pub struct Schedule {
     pub created_at: Timestamp,
 }
 
-/// When a [`Schedule`] is due. Times are UTC to stay date-library-free.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum ScheduleSpec {
-    /// Fire every N minutes since the last run (or immediately if never run).
-    EveryMinutes { minutes: u64 },
-    /// Fire daily at HH:MM UTC.
-    DailyAt { hour: u8, minute: u8 },
+/// When a [`Schedule`] is due. Stored as a standard 5-field cron expression
+/// (minute hour day-of-month month day-of-week), all UTC.
+/// Examples: `*/5 * * * *` (every 5 min), `30 9 * * *` (daily at 09:30 UTC).
+/// Evaluation lives in `warren-core::scheduler` (requires the cron crate).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ScheduleSpec {
+    pub expr: String,
 }
 
 impl ScheduleSpec {
-    /// Next scheduled fire time (unix seconds, UTC) given the last run and now.
-    pub fn next_run(&self, last_run: Option<Timestamp>, now: Timestamp) -> Timestamp {
-        match *self {
-            ScheduleSpec::EveryMinutes { minutes } => {
-                let step = (minutes.max(1) * 60) as i64;
-                match last_run {
-                    Some(last) => last + step,
-                    None => now,
-                }
-            }
-            ScheduleSpec::DailyAt { hour, minute } => {
-                let secs_into_day = (hour as i64) * 3600 + (minute as i64) * 60;
-                let midnight = now - now.rem_euclid(86_400);
-                let target = midnight + secs_into_day;
-                if target <= now {
-                    target + 86_400
-                } else {
-                    target
-                }
-            }
-        }
-    }
-
-    /// Whether this schedule is due to fire at `now`.
-    pub fn is_due(&self, last_run: Option<Timestamp>, now: Timestamp) -> bool {
-        match *self {
-            ScheduleSpec::EveryMinutes { .. } => self.next_run(last_run, now) <= now,
-            ScheduleSpec::DailyAt { hour, minute } => {
-                let secs_into_day = (hour as i64) * 3600 + (minute as i64) * 60;
-                let midnight = now - now.rem_euclid(86_400);
-                let today_target = midnight + secs_into_day;
-                // Due if we've passed today's target and haven't already run since it.
-                now >= today_target && last_run.map(|l| l < today_target).unwrap_or(true)
-            }
-        }
+    pub fn new(expr: impl Into<String>) -> Self {
+        Self { expr: expr.into() }
     }
 }
 
@@ -1128,27 +1094,5 @@ mod tests {
         assert!(!is_outward("git.commit"));
         assert!(!is_outward("task.update"));
         assert!(!is_outward("memory.write"));
-    }
-
-    #[test]
-    fn every_minutes_next_run() {
-        let spec = ScheduleSpec::EveryMinutes { minutes: 10 };
-        assert_eq!(spec.next_run(None, 1000), 1000);
-        assert_eq!(spec.next_run(Some(1000), 1000), 1600);
-        assert!(spec.is_due(Some(1000), 1600));
-        assert!(!spec.is_due(Some(1000), 1599));
-    }
-
-    #[test]
-    fn daily_at_next_run() {
-        // now = exactly midnight UTC of some day.
-        let midnight = 1_700_000_000 - (1_700_000_000i64).rem_euclid(86_400);
-        let spec = ScheduleSpec::DailyAt { hour: 7, minute: 0 };
-        let target = midnight + 7 * 3600;
-        assert_eq!(spec.next_run(None, midnight), target);
-        // After today's 7am with no prior run → due.
-        assert!(spec.is_due(None, target + 60));
-        // Already ran after today's target → not due.
-        assert!(!spec.is_due(Some(target + 1), target + 60));
     }
 }

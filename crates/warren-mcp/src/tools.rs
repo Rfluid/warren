@@ -158,17 +158,16 @@ pub fn list() -> Value {
             "required": ["id"]
         })),
         tool("schedule_list", "List the workspace's schedules.", json!({"type": "object", "properties": {}})),
-        tool("schedule_add", "Add a schedule that runs a workflow. Pass exactly one of every_minutes or daily_at (HH:MM, UTC).", json!({
+        tool("schedule_add", "Add a schedule that runs a workflow on a cron expression (standard 5-field, UTC: min hour dom month dow). Examples: `*/5 * * * *` every 5 min, `30 9 * * *` daily at 09:30 UTC.", json!({
             "type": "object",
             "properties": {
                 "name": {"type": "string", "description": "Label for the schedule (also the spawned session name)."},
                 "workflow_id": {"type": "string", "description": "Id of the workflow this schedule runs."},
-                "every_minutes": {"type": "integer"},
-                "daily_at": {"type": "string", "description": "HH:MM in 24h UTC."},
+                "cron": {"type": "string", "description": "5-field cron expression, UTC (min hour dom month dow). E.g. `30 9 * * *`."},
                 "agent": {"type": "string", "description": "Agent backend id to run this schedule. Omit to use the workflow's agent, then the workspace's."},
                 "wake": {"type": "boolean", "description": "Wake the machine from suspend so the run fires on time. Needs `warren timer wake-sync` (sudo) to arm the RTC alarm. Only wakes from suspend, not full power-off."}
             },
-            "required": ["name","workflow_id"]
+            "required": ["name","workflow_id","cron"]
         })),
         tool("schedule_remove", "Remove a schedule by id.", json!({
             "type": "object",
@@ -423,7 +422,8 @@ pub fn call(eng: &Engine, ws: &str, name: &str, args: &Value) -> Result<String, 
         "schedule_add" => {
             let name = req_str(args, "name")?;
             let workflow_id = req_str(args, "workflow_id")?;
-            let spec = schedule_spec(args)?;
+            let cron = req_str(args, "cron")?;
+            let spec = ScheduleSpec::new(cron.to_string());
             let wake = args.get("wake").and_then(Value::as_bool).unwrap_or(false);
             let agent = opt_str(args, "agent").map(str::to_string);
             let s = eng
@@ -485,26 +485,6 @@ pub fn call(eng: &Engine, ws: &str, name: &str, args: &Value) -> Result<String, 
             }
         }
         other => Err(format!("unknown tool '{other}'")),
-    }
-}
-
-fn schedule_spec(args: &Value) -> Result<ScheduleSpec, String> {
-    let every = args.get("every_minutes").and_then(Value::as_u64);
-    let daily = opt_str(args, "daily_at");
-    match (every, daily) {
-        (Some(m), None) => Ok(ScheduleSpec::EveryMinutes { minutes: m }),
-        (None, Some(hhmm)) => {
-            let (h, m) = hhmm
-                .split_once(':')
-                .ok_or_else(|| format!("daily_at must be HH:MM, got '{hhmm}'"))?;
-            let hour: u8 = h.parse().map_err(|_| "bad hour".to_string())?;
-            let minute: u8 = m.parse().map_err(|_| "bad minute".to_string())?;
-            if hour >= 24 || minute >= 60 {
-                return Err("daily_at out of range".into());
-            }
-            Ok(ScheduleSpec::DailyAt { hour, minute })
-        }
-        _ => Err("pass exactly one of every_minutes or daily_at".into()),
     }
 }
 

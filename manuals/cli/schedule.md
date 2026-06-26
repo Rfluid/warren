@@ -2,8 +2,8 @@
 title: "CLI: warren schedule"
 status: current
 version: 0.3.0
-last_updated: 2026-06-22
-last_verified: 2026-06-22
+last_updated: 2026-06-26
+last_verified: 2026-06-26
 source_refs:
   - path: crates/warren-cli/src/main.rs
   - path: crates/warren-core/src/scheduler.rs
@@ -21,20 +21,23 @@ Schedules don't run themselves — `warren tick` fires the due ones (see
 
 ## `schedule add <workspace> <name> <workflow_id>`
 
-Pass exactly one of `--every-minutes` or `--daily-at`.
+Pass a standard five-field cron expression with `--cron`. Warren evaluates
+schedules in UTC.
 
 ```bash
 # first create the workflow, then schedule it
 warren workflow add work nightly-deps "run the dependency update"
-warren schedule add work nightly-deps wf_01HX… --daily-at 03:00
+warren schedule add work nightly-deps wf_01HX... --cron "0 3 * * *"
 ```
 
 | Flag | Meaning |
 |---|---|
-| `--every-minutes <N>` | Fire every N minutes. |
-| `--daily-at <HH:MM>` | Fire once a day at HH:MM (**UTC**). |
+| `--cron <EXPR>` | Five-field cron expression: minute hour day-of-month month day-of-week, UTC. |
 | `--agent <ID>` | Agent backend that runs this schedule. Overrides the workflow's choice; omit to inherit it (then the workspace's). See [agent.md](agent.md). |
 | `--wake` | Wake the machine from **suspend** for this run. Needs `warren timer wake-sync` (sudo) to arm the RTC alarm. See [scheduling.md](../guides/scheduling.md#keep-the-machine-on). |
+
+Examples: `*/30 * * * *` fires every 30 minutes; `0 3 * * *` fires daily at
+03:00 UTC.
 
 `<name>` labels the schedule (and names the spawned agent session).
 `<workflow_id>` must be an existing workflow; adding a schedule that points at a
@@ -45,7 +48,7 @@ workflow → workspace.
 
 ```bash
 warren schedule list work
-# sch_01HX…  nightly-deps  DailyAt { hour: 3, minute: 0 } enabled=true wake=true workflow=wf_01HX… agent=(workflow)
+# sch_01HX...  nightly-deps  0 3 * * * enabled=true wake=true workflow=wf_01HX... agent=(workflow)
 ```
 
 Columns: id, name, spec, enabled, wake, workflow, agent.

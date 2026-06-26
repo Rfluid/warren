@@ -2,8 +2,8 @@
 title: "Guide: scheduling agent work"
 status: current
 version: 0.2.0
-last_updated: 2026-06-21
-last_verified: 2026-06-21
+last_updated: 2026-06-26
+last_verified: 2026-06-26
 source_refs:
   - path: crates/warren-core/src/scheduler.rs
   - path: crates/warren-core/src/runner.rs
@@ -30,12 +30,12 @@ warren workflow add work nightly-deps "run the dependency update"
 warren workflow add work triage       "triage new issues"
 
 # 2. schedule it (reference the workflow by id)
-warren schedule add work nightly-deps wf_01HX… --daily-at 03:00
-warren schedule add work triage       wf_02HX… --every-minutes 30
+warren schedule add work nightly-deps wf_01HX... --cron "0 3 * * *"
+warren schedule add work triage       wf_02HX... --cron "*/30 * * * *"
 ```
 
-- `--daily-at HH:MM` is **UTC**.
-- `--every-minutes N` fires every N minutes.
+- `--cron EXPR` is a standard five-field cron expression evaluated in **UTC**.
+- `*/30 * * * *` fires every 30 minutes; `0 3 * * *` fires daily at 03:00 UTC.
 - `--wake` wakes the machine from suspend so the run fires on time (see
   [Keep the machine on](#keep-the-machine-on)).
 - List / remove: `warren schedule list work`, `warren schedule remove work <id>`.
@@ -91,8 +91,7 @@ A timer can only fire while the computer is **running**. For schedules that must
 survive the machine going to sleep, mark them `--wake` and arm the RTC alarm:
 
 ```bash
-warren schedule add work nightly-deps "run the dependency update" \
-  --daily-at 03:00 --wake
+warren schedule add work nightly-deps wf_01HX... --cron "0 3 * * *" --wake
 warren timer wake-sync               # (sudo) build the RTC-wake system timer
 ```
 

@@ -2,7 +2,10 @@
 //! schedule helpers (construction, due-filtering); [`crate::engine::Engine::tick`]
 //! drives the actual agent runs so the runner/store wiring stays in one place.
 
-use warren_types::{Schedule, ScheduleSpec, Workflow, WorkspaceId};
+use chrono::{TimeZone, Utc};
+use cron::Schedule as CronSchedule;
+use std::str::FromStr;
+use warren_types::{Schedule, ScheduleSpec, Timestamp, Workflow, WorkspaceId};
 
 use crate::error::Result;
 use crate::store::WorkspaceStore;
@@ -54,12 +57,71 @@ pub fn new_workflow(
     }
 }
 
+/// Parse a 5-field cron expression. Users provide standard crontab format
+/// (min hour dom month dow); the `cron` crate needs 6 fields (prepend sec=0).
+fn parse_cron(expr: &str) -> Option<CronSchedule> {
+    CronSchedule::from_str(&format!("0 {expr}")).ok()
+}
+
+/// Validate a 5-field cron expression, returning an error string if invalid.
+pub fn validate_expr(expr: &str) -> std::result::Result<(), String> {
+    CronSchedule::from_str(&format!("0 {expr}"))
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// Next fire time (unix seconds UTC) strictly after `after`.
+pub fn next_run(spec: &ScheduleSpec, after: Timestamp) -> Timestamp {
+    let Some(sched) = parse_cron(&spec.expr) else {
+        return i64::MAX;
+    };
+    let dt = Utc
+        .timestamp_opt(after, 0)
+        .single()
+        .unwrap_or_else(|| Utc.timestamp_opt(0, 0).single().unwrap());
+    sched
+        .after(&dt)
+        .next()
+        .map(|t| t.timestamp())
+        .unwrap_or(i64::MAX)
+}
+
+/// Whether this schedule is due to fire at `now` (has not run since last opportunity).
+pub fn is_due(spec: &ScheduleSpec, last_run: Option<Timestamp>, now: Timestamp) -> bool {
+    next_run(spec, last_run.unwrap_or(0)) <= now
+}
+
 /// Enabled schedules that are due to fire at `at` (default: now).
 pub fn due(store: &WorkspaceStore, at: Option<i64>) -> Result<Vec<Schedule>> {
     let at = at.unwrap_or_else(now);
     Ok(store
         .list_schedules()?
         .into_iter()
-        .filter(|s| s.enabled && s.spec.is_due(s.last_run, at))
+        .filter(|s| s.enabled && is_due(&s.spec, s.last_run, at))
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_5_minutes_is_due() {
+        let spec = ScheduleSpec::new("*/5 * * * *");
+        // Base time at an exact minute boundary (unix epoch is a Thursday 00:00 UTC).
+        // next_run after 0 → should be the next matching minute.
+        let n = next_run(&spec, 0);
+        assert!(n > 0, "next run after epoch > 0");
+        assert!(is_due(&spec, None, n), "due at next_run");
+        assert!(!is_due(&spec, None, n - 1), "not yet due one second before");
+    }
+
+    #[test]
+    fn daily_at_9_30() {
+        let spec = ScheduleSpec::new("30 9 * * *");
+        let n = next_run(&spec, 0);
+        assert!(n > 0);
+        assert!(is_due(&spec, None, n));
+        assert!(!is_due(&spec, Some(n), n + 3600), "already ran → not due");
+    }
 }
