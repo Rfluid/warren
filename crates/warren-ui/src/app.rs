@@ -428,6 +428,41 @@ fn sel_chip(id: impl Into<ElementId>, label: impl Into<SharedString>, fg: u32) -
         .child(sel(id, label))
 }
 
+fn markdown_mode_segment(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    active: bool,
+    key: String,
+    raw: bool,
+    cx: &mut Context<Warren>,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .px_2()
+        .py(px(2.))
+        .rounded_md()
+        .text_xs()
+        .text_color(rgb(if active {
+            theme::ON_ACCENT
+        } else {
+            theme::MUTED
+        }))
+        .bg(rgb(if active { theme::ACCENT } else { theme::PANEL }))
+        .cursor_pointer()
+        .hover(|s| {
+            if active {
+                s
+            } else {
+                s.bg(rgb(theme::PANEL_HOVER))
+            }
+        })
+        .child(label)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.state.set_markdown_raw(key.clone(), raw);
+            cx.notify();
+        }))
+}
+
 fn section_title(label: impl Into<SharedString>) -> Div {
     div()
         .text_sm()
@@ -577,6 +612,59 @@ fn card() -> Div {
         .bg(rgb(theme::PANEL))
         .border_1()
         .border_color(rgb(theme::BORDER))
+}
+
+fn markdown_view(
+    seed: usize,
+    id_prefix: &'static str,
+    key: &str,
+    source: &str,
+    raw: bool,
+    rendered: markdown::Rendered,
+    cx: &mut Context<Warren>,
+) -> Div {
+    let preview_key = key.to_string();
+    let raw_key = key.to_string();
+    let body = if raw {
+        vec![markdown::render_source(seed, source)]
+    } else {
+        rendered.elements
+    };
+
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div().flex().flex_row().justify_end().child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_1()
+                    .p(px(2.))
+                    .rounded_md()
+                    .border_1()
+                    .border_color(rgb(theme::BORDER))
+                    .bg(rgb(theme::SURFACE))
+                    .child(markdown_mode_segment(
+                        (id_prefix, seed * 2),
+                        "Preview",
+                        !raw,
+                        preview_key,
+                        false,
+                        cx,
+                    ))
+                    .child(markdown_mode_segment(
+                        (id_prefix, seed * 2 + 1),
+                        "Raw",
+                        raw,
+                        raw_key,
+                        true,
+                        cx,
+                    )),
+            ),
+        )
+        .child(div().flex().flex_col().gap_2().children(body))
 }
 
 fn approval_state_color(s: ApprovalState) -> u32 {
@@ -1989,8 +2077,18 @@ impl Warren {
                     );
                 }
 
-                let detail =
-                    detail_md.map(|m| div().flex().flex_col().gap_2().children(m.elements));
+                let detail = detail_md.map(|m| {
+                    let key = format!("task:{}", t.id);
+                    markdown_view(
+                        ix,
+                        "task-md-mode",
+                        &key,
+                        &t.detail,
+                        self.state.raw_markdown.contains(&key),
+                        m,
+                        cx,
+                    )
+                });
 
                 card()
                     .child(
@@ -2375,7 +2473,18 @@ impl Warren {
                                 .gap_2()
                                 .children(head),
                         )
-                        .child(div().flex().flex_col().gap_2().children(body.elements))
+                        .child({
+                            let key = format!("brief:{}", b.id);
+                            markdown_view(
+                                ix,
+                                "brief-md-mode",
+                                &key,
+                                &b.body,
+                                self.state.raw_markdown.contains(&key),
+                                body,
+                                cx,
+                            )
+                        })
                         .child(actions)
                 })
                 .collect::<Vec<_>>();
@@ -2535,7 +2644,18 @@ impl Warren {
                             .child(sel_faint(("wf-id", ix), w.id.clone()))
                             .children(chevron),
                     )
-                    .child(div().flex().flex_col().gap_2().children(prompt_md.elements))
+                    .child({
+                        let key = format!("workflow:{}", w.id);
+                        markdown_view(
+                            ix,
+                            "workflow-md-mode",
+                            &key,
+                            &w.command,
+                            self.state.raw_markdown.contains(&key),
+                            prompt_md,
+                            cx,
+                        )
+                    })
                     .child(buttons)
                     .into_any_element()
             })

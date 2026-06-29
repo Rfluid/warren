@@ -305,6 +305,9 @@ pub struct AppState {
     pub workflows: Vec<Workflow>,
     /// Workflow ids whose prompt is shown in full (default: truncated + toggle).
     pub expanded_workflows: HashSet<String>,
+    /// Markdown blocks currently shown as source instead of rendered preview.
+    /// Keys are namespaced by surface (`task:<id>`, `brief:<id>`, ...).
+    pub raw_markdown: HashSet<String>,
     pub sensors: Vec<SensorBinding>,
     /// Wrapped upstream MCP servers (the proxy gate) for the selected workspace.
     pub mcp_servers: Vec<McpServer>,
@@ -411,6 +414,7 @@ impl AppState {
             schedules: Vec::new(),
             workflows: Vec::new(),
             expanded_workflows: HashSet::new(),
+            raw_markdown: HashSet::new(),
             sensors: Vec::new(),
             mcp_servers: Vec::new(),
             integration_health: Vec::new(),
@@ -681,6 +685,14 @@ impl AppState {
     pub fn toggle_workflow_expanded(&mut self, id: String) {
         if !self.expanded_workflows.remove(&id) {
             self.expanded_workflows.insert(id);
+        }
+    }
+
+    pub fn set_markdown_raw(&mut self, key: String, raw: bool) {
+        if raw {
+            self.raw_markdown.insert(key);
+        } else {
+            self.raw_markdown.remove(&key);
         }
     }
 
