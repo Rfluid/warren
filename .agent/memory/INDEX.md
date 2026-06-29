@@ -2,8 +2,8 @@
 title: Memory index
 status: current
 version: 0.1.0
-last_updated: 2026-06-26
-last_verified: 2026-06-26
+last_updated: 2026-06-29
+last_verified: 2026-06-29
 source_refs: []
 owner: "@rfluid"
 tags: [memory, index]
@@ -16,6 +16,7 @@ tags: [memory, index]
 - [`systemd-rtc-wake-needs-root`](facts/systemd-rtc-wake-needs-root.md) — `WakeSystem=true` needs a root system timer (user timers can't wake); RTC wakes from suspend only, never power-off; logged-out ticks = `loginctl enable-linger`.
 - [`feed-brief-third-output-class`](facts/feed-brief-third-output-class.md) — agent output is exactly 3 classes: Task (do) / Approval (send, always-gate) / Brief (read, the Feed, never-gated); classify any new capability before building, mirror Task plumbing 1:1.
 - [`docker-supervisor-is-integration-only`](facts/docker-supervisor-is-integration-only.md) — `docker.rs` is internal plumbing driven only by `integration.rs` (keyed by id); the raw `warren docker <compose-path>` CLI/UI/engine surface was removed. Never re-add a raw-path docker command; "sidecar" is retired for "bridge integration".
+- [`cron-ux-builder-no-external-lib`](facts/cron-ux-builder-no-external-lib.md) — schedule cron UX is an in-app `CronBuilder` (modes→`to_cron`/`describe`) + next-runs preview via `scheduler::upcoming_labels` (the existing `cron` crate); deliberately no external cron-helper lib. Reuse it for any future schedule editing.
 
 ## Patterns
 - [`architecture-invariants`](patterns/architecture-invariants.md) — the non-negotiable invariants (sensors never act, two-class approval gate, SQLite-durable-git-synced, no secrets in git, workspace isolation; + comms-only-via-proxy, setup-change-adds-doctor-check — conventions 6/7).
