@@ -19,7 +19,7 @@ use gpui::{
     actions, div, prelude::*, px, radians, rgb, size, svg, Animation, AnimationExt, AnyElement,
     App, Application, Bounds, ClipboardItem, Context, CursorStyle, Div, ElementId, Entity,
     Focusable, FontWeight, KeyBinding, MouseButton, MouseMoveEvent, SharedString, Stateful, Svg,
-    Transformation, Window, WindowBounds, WindowOptions,
+    TitlebarOptions, Transformation, Window, WindowBounds, WindowOptions,
 };
 
 use crate::updater::{self, UpdateInfo};
@@ -52,6 +52,7 @@ impl gpui::AssetSource for Assets {
         }
         match path {
             "icons/claude.svg" => icon!("icons/claude.svg"),
+            "icons/openai.svg" => icon!("icons/openai.svg"),
             "icons/pause.svg" => icon!("icons/pause.svg"),
             "icons/play.svg" => icon!("icons/play.svg"),
             "icons/trash.svg" => icon!("icons/trash.svg"),
@@ -210,6 +211,10 @@ pub fn run() -> anyhow::Result<()> {
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Warren".into()),
+                    ..Default::default()
+                }),
                 // Set the window's app id → WM_CLASS (X11) / app_id (Wayland).
                 // Must match the installed `.desktop` file basename (cargo-packager
                 // names it `<main-binary>.desktop`, i.e. `warren-ui.desktop`) so the

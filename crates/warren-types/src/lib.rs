@@ -113,7 +113,7 @@ impl AgentKind {
     pub fn icon(&self) -> &'static str {
         match self {
             Self::ClaudeCode => "icons/claude.svg",
-            Self::Codex => "icons/codex.svg",
+            Self::Codex => "icons/openai.svg",
             Self::Custom => "icons/custom.svg",
         }
     }
