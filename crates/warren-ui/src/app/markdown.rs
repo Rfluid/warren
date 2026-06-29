@@ -8,8 +8,9 @@
 //! `ui`/`theme`/`language` crates, so it can't be vendored against the published
 //! `gpui` crate. This module reproduces the shape Zed uses — pulldown-cmark
 //! events → block tree → elements, inline styles as runs over a selectable
-//! block — but only the subset prose briefs need (headings, paragraphs, lists,
-//! code, quotes, rules, and inline bold/italic/code/strike/links).
+//! block — while keeping Warren's surface area small (headings, paragraphs,
+//! lists, code, Mermaid diagrams, quotes, tables, rules, and inline
+//! bold/italic/code/strike/links).
 //!
 //! ## See-more
 //! [`render`] truncates at **block boundaries** (never mid-syntax) when
@@ -18,13 +19,16 @@
 //! report `has_more` so it knows whether to draw the toggle.
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use gpui::AnyElement;
 use gpui::{
-    div, px, rgb, FontStyle, FontWeight, HighlightStyle, Hsla, IntoElement, ParentElement,
-    SharedString, StrikethroughStyle, Styled, UnderlineStyle,
+    div, img, px, rgb, FontStyle, FontWeight, HighlightStyle, Hsla, Image, ImageFormat,
+    InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
+    StrikethroughStyle, Styled, UnderlineStyle,
 };
-use pulldown_cmark::{Alignment, Event, HeadingLevel, Options, Parser, Tag};
+use mermaid_rs_renderer::{render_with_options, RenderOptions, Theme};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag};
 
 use super::selectable_text::{sel, sel_styled};
 use super::theme;
@@ -45,7 +49,10 @@ enum Block {
         inline: Inline,
     },
     Paragraph(Inline),
-    Code(String),
+    Code {
+        info: Option<String>,
+        text: String,
+    },
     Quote(Vec<Block>),
     List {
         ordered: bool,
@@ -92,10 +99,20 @@ pub fn render(seed: usize, source: &str, expanded: bool, collapse_limit: usize) 
     Rendered { elements, has_more }
 }
 
+/// Render the original markdown source as a selectable, horizontally-scrollable
+/// code block. Used by the preview/source toggle at markdown call sites.
+pub fn render_source(seed: usize, source: &str) -> AnyElement {
+    let mut id = 0usize;
+    render_code(seed, &mut id, source, Some("markdown"), None)
+}
+
 // ── parsing ──────────────────────────────────────────────────────────────────
 
 fn parse(source: &str) -> Vec<Block> {
-    let opts = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES;
+    let opts = Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_TABLES
+        | Options::ENABLE_SMART_PUNCTUATION;
     let events: Vec<Event> = Parser::new_ext(source, opts).collect();
     let mut i = 0;
     collect_blocks(&events, &mut i, true)
@@ -122,9 +139,13 @@ fn collect_blocks(ev: &[Event], i: &mut usize, top: bool) -> Vec<Block> {
                         inline: collect_inline(ev, i),
                     });
                 }
-                Tag::CodeBlock(_) => {
+                Tag::CodeBlock(kind) => {
+                    let info = code_block_info(kind);
                     *i += 1;
-                    out.push(Block::Code(collect_code(ev, i)));
+                    out.push(Block::Code {
+                        info,
+                        text: collect_code(ev, i),
+                    });
                 }
                 Tag::BlockQuote(_) => {
                     *i += 1;
@@ -213,6 +234,16 @@ fn collect_code(ev: &[Event], i: &mut usize) -> String {
         s.pop();
     }
     s
+}
+
+fn code_block_info(kind: &CodeBlockKind) -> Option<String> {
+    match kind {
+        CodeBlockKind::Fenced(info) => {
+            let info = info.trim();
+            (!info.is_empty()).then(|| info.to_string())
+        }
+        CodeBlockKind::Indented => None,
+    }
 }
 
 /// Table contents: the header row (cells under `TableHead`) plus the body rows
@@ -445,7 +476,7 @@ impl Block {
     fn text_len(&self) -> usize {
         match self {
             Block::Heading { inline, .. } | Block::Paragraph(inline) => inline.char_len(),
-            Block::Code(s) => s.chars().count(),
+            Block::Code { text, .. } => text.chars().count(),
             Block::Quote(bs) => bs.iter().map(Block::text_len).sum(),
             Block::List { items, .. } => items.iter().flatten().map(Block::text_len).sum(),
             Block::Table { head, rows, .. } => {
@@ -512,17 +543,13 @@ fn render_block(seed: usize, id: &mut usize, block: &Block) -> AnyElement {
             .text_color(rgb(theme::TEXT))
             .child(inline_el(seed, id, inline))
             .into_any_element(),
-        Block::Code(code) => div()
-            .p_2()
-            .rounded_md()
-            .bg(rgb(theme::SURFACE))
-            .border_1()
-            .border_color(rgb(theme::BORDER))
-            .text_xs()
-            .text_color(rgb(theme::TEXT))
-            .font_family("monospace")
-            .child(sel(next_id(seed, id), code.clone()))
-            .into_any_element(),
+        Block::Code { info, text } => {
+            if is_mermaid_info(info) && is_supported_mermaid(text) {
+                render_mermaid(seed, id, text, info.as_deref())
+            } else {
+                render_code(seed, id, text, info.as_deref(), None)
+            }
+        }
         Block::Quote(inner) => {
             let children: Vec<AnyElement> =
                 inner.iter().map(|b| render_block(seed, id, b)).collect();
@@ -564,7 +591,15 @@ fn render_block(seed: usize, id: &mut usize, block: &Block) -> AnyElement {
                                 .text_color(rgb(theme::MUTED))
                                 .child(marker),
                         )
-                        .child(div().flex_1().flex().flex_col().gap_1().children(body))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .children(body),
+                        )
                         .into_any_element()
                 })
                 .collect();
@@ -601,6 +636,171 @@ fn render_block(seed: usize, id: &mut usize, block: &Block) -> AnyElement {
     }
 }
 
+fn render_code(
+    seed: usize,
+    id: &mut usize,
+    code: &str,
+    info: Option<&str>,
+    note: Option<String>,
+) -> AnyElement {
+    let mut block = div()
+        .min_w_0()
+        .p_2()
+        .rounded_md()
+        .bg(rgb(theme::SURFACE))
+        .border_1()
+        .border_color(rgb(theme::BORDER))
+        .text_xs()
+        .text_color(rgb(theme::TEXT))
+        .font_family("monospace");
+
+    if info.is_some() || note.is_some() {
+        let label = info
+            .and_then(|s| s.split_whitespace().next())
+            .unwrap_or("code")
+            .to_string();
+        block = block.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .mb_1()
+                .text_color(rgb(theme::MUTED))
+                .font_family("sans-serif")
+                .child(label)
+                .children(note.map(|n| div().child(n))),
+        );
+    }
+
+    let scroll_id = next_id(seed, id);
+    let text_id = next_id(seed, id);
+    block
+        .child(
+            div()
+                .id(scroll_id)
+                .min_w_0()
+                .overflow_x_scroll()
+                .child(sel(text_id, code.to_string())),
+        )
+        .into_any_element()
+}
+
+fn render_mermaid(seed: usize, id: &mut usize, code: &str, info: Option<&str>) -> AnyElement {
+    match render_mermaid_svg(code) {
+        Ok(svg) => {
+            let source = Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()));
+            let scroll_id = next_id(seed, id);
+            div()
+                .min_w_0()
+                .p_2()
+                .rounded_md()
+                .bg(rgb(theme::SURFACE))
+                .border_1()
+                .border_color(rgb(theme::BORDER))
+                .child(
+                    div()
+                        .mb_2()
+                        .text_xs()
+                        .text_color(rgb(theme::MUTED))
+                        .child("mermaid"),
+                )
+                .child(
+                    div()
+                        .id(scroll_id)
+                        .w_full()
+                        .overflow_x_scroll()
+                        .child(img(source).max_w_full()),
+                )
+                .into_any_element()
+        }
+        Err(err) => render_code(
+            seed,
+            id,
+            code,
+            info,
+            Some(format!("render failed: {err:#}")),
+        ),
+    }
+}
+
+fn render_mermaid_svg(code: &str) -> anyhow::Result<String> {
+    render_with_options(
+        code,
+        RenderOptions {
+            theme: mermaid_theme(),
+            ..RenderOptions::default()
+        },
+    )
+}
+
+fn mermaid_theme() -> Theme {
+    let mut t = Theme::modern();
+    t.background = hex(theme::SURFACE);
+    t.primary_color = hex(theme::PANEL_HOVER);
+    t.primary_text_color = hex(theme::TEXT);
+    t.primary_border_color = hex(theme::BORDER);
+    t.line_color = hex(theme::MUTED);
+    t.secondary_color = hex(theme::PANEL);
+    t.tertiary_color = hex(theme::SURFACE);
+    t.edge_label_background = hex(theme::SURFACE);
+    t.cluster_background = hex(theme::PANEL);
+    t.cluster_border = hex(theme::BORDER);
+    t.sequence_actor_fill = hex(theme::PANEL_HOVER);
+    t.sequence_actor_border = hex(theme::BORDER);
+    t.sequence_actor_line = hex(theme::MUTED);
+    t.sequence_note_fill = "#2d2a1f".to_string();
+    t.sequence_note_border = hex(theme::GATE);
+    t.sequence_activation_fill = hex(theme::PANEL);
+    t.sequence_activation_border = hex(theme::BORDER);
+    t.text_color = hex(theme::TEXT);
+    t.pie_title_text_color = hex(theme::TEXT);
+    t.pie_section_text_color = hex(theme::TEXT);
+    t.pie_legend_text_color = hex(theme::TEXT);
+    t.pie_stroke_color = hex(theme::BORDER);
+    t.pie_outer_stroke_color = hex(theme::BORDER);
+    t
+}
+
+fn hex(c: u32) -> String {
+    format!("#{c:06x}")
+}
+
+fn is_mermaid_info(info: &Option<String>) -> bool {
+    info.as_deref()
+        .and_then(|s| s.split_whitespace().next())
+        .is_some_and(|lang| lang.eq_ignore_ascii_case("mermaid"))
+}
+
+fn is_supported_mermaid(source: &str) -> bool {
+    const SUPPORTED_PREFIXES: &[&str] = &[
+        "flowchart",
+        "graph",
+        "sequenceDiagram",
+        "classDiagram",
+        "stateDiagram",
+        "stateDiagram-v2",
+        "erDiagram",
+        "gantt",
+        "pie",
+        "gitGraph",
+        "mindmap",
+        "timeline",
+        "quadrantChart",
+        "xychart",
+        "xychart-beta",
+        "journey",
+    ];
+    let first = source
+        .trim_start()
+        .split(|c: char| c.is_whitespace() || c == '\n')
+        .next()
+        .unwrap_or("");
+    SUPPORTED_PREFIXES
+        .iter()
+        .any(|prefix| first.eq_ignore_ascii_case(prefix))
+}
+
 /// One table row: each cell is a flex_1 column carrying its alignment. The
 /// header row is bold with a divider beneath; body rows are separated by a
 /// hairline border so the grid reads as a table.
@@ -615,7 +815,7 @@ fn table_row(
         .iter()
         .enumerate()
         .map(|(c, cell)| {
-            let mut col = div().flex_1().px_2().py_1().overflow_hidden();
+            let mut col = div().flex_1().min_w_0().px_2().py_1();
             col = match aligns.get(c).copied().unwrap_or(Alignment::None) {
                 Alignment::Center => col.text_center(),
                 Alignment::Right => col.text_right(),

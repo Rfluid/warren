@@ -14,7 +14,14 @@ path = "src/main.rs"
 # The real desktop app (GPUI). Default on. Build the text fallback dashboard
 # with `--no-default-features` (no GPU/display/font stack required).
 default = ["desktop"]
-desktop = ["dep:gpui", "dep:pulldown-cmark", "dep:semver", "dep:ureq", "dep:serde"]
+desktop = [
+    "dep:gpui",
+    "dep:pulldown-cmark",
+    "dep:mermaid-rs-renderer",
+    "dep:semver",
+    "dep:ureq",
+    "dep:serde",
+]
 
 [dependencies]
 warren-types = { path = "../warren-types" }
@@ -32,6 +39,9 @@ gpui = { workspace = true, optional = true }
 # src/app/markdown.rs). Optional, tied to the `desktop` feature — only the GPUI
 # render path uses it; the text dashboard never parses markdown.
 pulldown-cmark = { workspace = true, optional = true }
+# Mermaid fenced code blocks in Feed/task/workflow markdown. Optional and tied
+# to `desktop`; the text fallback continues to print markdown source.
+mermaid-rs-renderer = { workspace = true, optional = true }
 # Update check (src/updater.rs): compare CARGO_PKG_VERSION against the latest
 # GitHub release and surface an "Update available" chip in the header. Both
 # optional + tied to `desktop` — only the GPUI app renders the chip.

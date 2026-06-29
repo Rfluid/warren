@@ -36,6 +36,11 @@ gpui = "0.2.2"
 # Pure-Rust, no_std-friendly, no system deps. Behind warren-ui's `desktop` feature
 # since only the GPUI render path consumes it.
 pulldown-cmark = { version = "0.12", default-features = false }
+# MIT Mermaid renderer for the desktop markdown preview. Zed's own Mermaid
+# adapter is GPL and tied to Zed-internal crates, so Warren uses this compatible
+# SVG renderer while keeping the same "preview when possible, code fallback"
+# behavior.
+mermaid-rs-renderer = { version = "0.2.2", default-features = false }
 # Semver parsing for the "newer release available?" check in the desktop UI.
 semver = { version = "1", features = ["serde"] }
 # Blocking HTTP client for the once-per-launch GitHub releases check. Tiny, no
