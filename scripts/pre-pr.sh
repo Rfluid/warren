@@ -127,7 +127,7 @@ launch rustfmt bash -c '
     fi
 '
 
-launch clippy cargo clippy --workspace --all-targets --locked -- -D warnings
+launch clippy cargo clippy --fix --allow-dirty --workspace --all-targets --locked -- -D warnings
 launch test cargo test --workspace --locked
 launch selectable_text ./scripts/check-selectable-text.sh
 
