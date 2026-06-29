@@ -13,7 +13,12 @@ use warren_core::Engine;
 use warren_types::{
     // NOTE: `SensorKind` import commented out with the sensor surface. See
     // .agent/audit/tasks/2026/06/2026-06-26-003-comment-out-sensor-surface-cli-mcp-ui-for-now/
-    AgentKind, CustomLaunch, McpServer, PromptDelivery, ScheduleSpec, /* SensorKind, */ TaskState,
+    AgentKind,
+    CustomLaunch,
+    McpServer,
+    PromptDelivery,
+    ScheduleSpec,
+    /* SensorKind, */ TaskState,
     WrapPolicy,
 };
 
