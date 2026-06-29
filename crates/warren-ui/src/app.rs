@@ -75,10 +75,16 @@ impl gpui::AssetSource for Assets {
 
 /// The brand-tinted icon for an agent backend.
 fn agent_icon(kind: AgentKind, sz: f32) -> Svg {
+    let color = match kind {
+        AgentKind::ClaudeCode => theme::CLAUDE,
+        AgentKind::Codex => theme::OPENAI,
+        AgentKind::Custom => theme::MUTED,
+    };
+
     svg()
         .path(kind.icon())
         .size(px(sz))
-        .text_color(rgb(theme::CLAUDE))
+        .text_color(rgb(color))
         .flex_shrink_0()
 }
 
@@ -2148,7 +2154,7 @@ impl Warren {
             } else {
                 None
             })
-            .child(self.render_agent_box(cx))
+            // .child(self.render_agent_box(cx))
             .child(search_box(&self.task_search))
             .child(self.render_task_status_filter(cx))
             .children(if rows.is_empty() {

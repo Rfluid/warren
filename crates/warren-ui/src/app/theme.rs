@@ -39,6 +39,8 @@ pub const ON_ACCENT: u32 = 0x16161e;
 
 /// Claude brand color (agent icon tint).
 pub const CLAUDE: u32 = 0xd97757;
+/// OpenAI icon color.
+pub const OPENAI: u32 = 0xffffff;
 
 /// Color for a task state chip.
 pub fn task_state_color(state: warren_types::TaskState) -> u32 {
