@@ -1,13 +1,14 @@
 ---
 title: "Guide: scheduling agent work"
 status: current
-version: 0.2.0
-last_updated: 2026-06-26
-last_verified: 2026-06-26
+version: 0.3.0
+last_updated: 2026-06-29
+last_verified: 2026-06-29
 source_refs:
   - path: crates/warren-core/src/scheduler.rs
   - path: crates/warren-core/src/runner.rs
   - path: crates/warren-cli/src/main.rs
+  - path: crates/warren-ui/src/app.rs
   - path: docs/product/user-flows.md
 owner: "@rfluid"
 tags: [manuals, guide, schedule]
@@ -40,6 +41,17 @@ warren schedule add work triage       wf_02HX... --cron "*/30 * * * *"
   [Keep the machine on](#keep-the-machine-on)).
 - List / remove: `warren schedule list work`, `warren schedule remove work <id>`.
 - Run a workflow off-schedule any time: `warren workflow run work <id>`.
+
+### From the desktop UI — no cron syntax needed
+
+The Schedules pane has a **frequency builder** so you don't have to know cron:
+pick `Every N min` / `Hourly` / `Daily` / `Weekly` / `Monthly` and set the
+hour/minute (or weekday) with `−`/`+` steppers. It shows a plain-English summary
+("Every day at 09:30 UTC") and a preview of the next few real fire times before
+you save. `Custom` mode exposes the raw cron field for power users. The
+wake-from-suspend flag is editable on each existing schedule row (the
+`Wake: on/off` button) — after toggling it, run `warren timer wake-sync` (sudo)
+to (re)arm the RTC alarm.
 
 ## How it fires — `tick`
 

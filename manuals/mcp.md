@@ -2,8 +2,8 @@
 title: "warren-mcp — the agent's tool surface"
 status: current
 version: 0.1.0
-last_updated: 2026-06-26
-last_verified: 2026-06-26
+last_updated: 2026-06-29
+last_verified: 2026-06-29
 source_refs:
   - path: crates/warren-mcp/src/main.rs
   - path: crates/warren-mcp/src/tools.rs
@@ -82,6 +82,7 @@ workspaces — the permission boundary holds by construction.
 | `schedule_list` | List schedules. |
 | `schedule_add` (name, workflow_id, cron, agent?, wake?) | Add a workflow schedule using a five-field UTC cron expression. |
 | `schedule_remove` (id) | Remove a schedule. |
+| `schedule_set_wake` (id, wake) | Toggle a schedule's wake-from-suspend flag. Re-run `warren timer wake-sync` (sudo) after. |
 | `sensor_list` | Registered MCP servers / sensors (read). |
 | `sync_status` | Git status. |
 | `workspace_info` | This workspace's record. |
