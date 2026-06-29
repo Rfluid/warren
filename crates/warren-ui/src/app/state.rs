@@ -67,7 +67,7 @@ impl Pane {
             Pane::Integrations => "Integrations",
             Pane::Doctor => "Doctor",
             Pane::Sensors => "Sensors",
-            Pane::Health => "Sync & Health",
+            Pane::Health => "Sync",
             Pane::Agents => "Agents",
         }
     }
