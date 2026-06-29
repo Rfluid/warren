@@ -12,7 +12,7 @@ serde.workspace = true
 serde_json.workspace = true
 # Integration manifests (`integrations/<id>/integration.toml`) — the declarative
 # contract warren derives MCP wiring + supervises bridges from.
-toml = "0.8"
+toml = "1.1"
 anyhow.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
