@@ -351,6 +351,7 @@ pub struct AppState {
     /// Whether the add-MCP-server form is open.
     pub mcp_form_open: bool,
     /// Whether the "Talk to warren" box is expanded (collapsed -> header only).
+    #[allow(dead_code)]
     pub agent_box_open: bool,
     /// Approval whose draft is currently open in the shared editor, if any.
     pub editing_draft_id: Option<String>,
@@ -1249,6 +1250,7 @@ impl AppState {
     /// Resolve the selected workspace's folder + interactive launch command.
     /// The command is the agent's launch snippet with no `-p` flag, so running
     /// it in a terminal at the folder gives a full interactive session.
+    #[allow(dead_code)]
     pub fn workspace_launch(&self) -> Option<(String, String)> {
         let w = self.current()?;
         let command = self.engine.registry().agent_command(w);
@@ -1256,6 +1258,7 @@ impl AppState {
     }
 
     /// Open the selected workspace folder in the OS file manager.
+    #[allow(dead_code)]
     pub fn reveal_workspace(&mut self) {
         let path = match self.current() {
             Some(w) => w.repo_path.clone(),
