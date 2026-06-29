@@ -24,9 +24,11 @@ use gpui::{
 
 use crate::updater::{self, UpdateInfo};
 use selectable_text::sel;
-use state::{AppState, FeedReadFilter, LifecycleOp, Pane};
+use state::{AppState, CronField, CronMode, FeedReadFilter, LifecycleOp, Pane};
 use text_input::{register_keybindings, TextInput};
-use warren_types::{is_outward, AgentKind, ApprovalState, PromptDelivery, SensorKind, TaskState};
+use warren_types::{
+    is_outward, AgentKind, ApprovalState, PromptDelivery, ScheduleSpec, SensorKind, TaskState,
+};
 
 /// Which form's agent override a pill picker writes to.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2686,7 +2688,9 @@ impl Warren {
                 let id = s.id.clone();
                 let run_id = s.id.clone();
                 let toggle_id = s.id.clone();
+                let wake_id = s.id.clone();
                 let enabled = s.enabled;
+                let wake = s.wake;
                 card()
                     .child(
                         div()
@@ -2718,6 +2722,11 @@ impl Warren {
                                     .as_deref()
                                     .map(|a| chip(format!("agent: {a}"), theme::ACCENT)),
                             )
+                            .children(if wake {
+                                Some(chip("wake", theme::ACCENT))
+                            } else {
+                                None
+                            })
                             .child(div().flex_1())
                             .child(sel_faint(("sched-id", ix), s.id.clone())),
                     )
@@ -2759,6 +2768,19 @@ impl Warren {
                                     move |this, _, _, cx| {
                                         this.state
                                             .set_schedule_enabled(toggle_id.clone(), !enabled);
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                ghost(
+                                    ("sched-wake", ix),
+                                    if wake { "Wake: on" } else { "Wake: off" },
+                                    if wake { theme::ACCENT } else { theme::MUTED },
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.state.set_schedule_wake(wake_id.clone(), !wake);
                                         cx.notify();
                                     },
                                 )),
@@ -2875,7 +2897,7 @@ impl Warren {
                 "Workflow's agent",
                 cx,
             ))
-            .child(field("Cron (UTC)", &self.sched_cron))
+            .child(self.render_cron_builder(cx))
             .child(self.render_wake_toggle(cx))
             .child(
                 div()
@@ -2887,13 +2909,14 @@ impl Warren {
                             cx.listener(|this, _, _, cx| {
                                 let name = this.sched_name.read(cx).content();
                                 let workflow_id = this.state.schedule_workflow_id.clone();
-                                let cron = this.sched_cron.read(cx).content();
+                                let cron = this.effective_cron(cx);
                                 let wake = this.state.schedule_wake;
                                 this.state.add_schedule(name, workflow_id, cron, wake);
                                 if !this.state.status_is_error {
                                     this.sched_name.update(cx, |i, cx| i.clear(cx));
                                     this.sched_cron.update(cx, |i, cx| i.clear(cx));
                                     this.state.schedule_wake = false;
+                                    this.state.cron_builder = state::CronBuilder::default();
                                     this.state.schedule_workflow_id = None;
                                 }
                                 cx.notify();
@@ -3125,6 +3148,225 @@ impl Warren {
                 None
             })
             .child(div().flex().flex_row().flex_wrap().gap_2().children(pills))
+    }
+
+    /// The cadence builder for the add-schedule form: a frequency picker plus
+    /// the knobs that frequency reads, a plain-English summary, and a preview of
+    /// the next real fire times — so a user never has to write cron by hand.
+    /// `Custom` mode falls back to the raw cron text field for power users.
+    fn render_cron_builder(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mode = self.state.cron_builder.mode;
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(faint("Frequency"))
+            .child(self.cron_mode_pills(cx))
+            .child(self.cron_mode_controls(mode, cx))
+            .child(self.cron_preview(cx))
+    }
+
+    /// The frequency-mode segmented pills (Every N min / Hourly / … / Custom).
+    fn cron_mode_pills(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let modes = [
+            (CronMode::Minutes, "Every N min"),
+            (CronMode::Hourly, "Hourly"),
+            (CronMode::Daily, "Daily"),
+            (CronMode::Weekly, "Weekly"),
+            (CronMode::Monthly, "Monthly"),
+            (CronMode::Custom, "Custom"),
+        ];
+        let active = self.state.cron_builder.mode;
+        let mut row = div().flex().flex_row().flex_wrap().gap_2();
+        for (ix, (m, label)) in modes.into_iter().enumerate() {
+            let on = active == m;
+            row = row.child(
+                div()
+                    .id(("cron-mode", ix))
+                    .px_3()
+                    .py_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .text_sm()
+                    .border_1()
+                    .border_color(rgb(if on { theme::ACCENT } else { theme::BORDER }))
+                    .bg(rgb(if on { theme::PANEL_HOVER } else { theme::PANEL }))
+                    .text_color(rgb(if on { theme::TEXT } else { theme::MUTED }))
+                    .when(!on, |s| s.hover(|s| s.bg(rgb(theme::PANEL_HOVER))))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.state.cron_builder.mode = m;
+                        cx.notify();
+                    }))
+                    .child(label),
+            );
+        }
+        row
+    }
+
+    /// The per-mode knobs: numeric steppers and (for Weekly) the day picker.
+    /// `Custom` shows the raw cron field instead.
+    fn cron_mode_controls(&self, mode: CronMode, cx: &mut Context<Self>) -> AnyElement {
+        let row = || div().flex().flex_row().flex_wrap().gap_3().items_center();
+        match mode {
+            CronMode::Minutes => row()
+                .child(self.cron_stepper(CronField::Interval, "Every N minutes", cx))
+                .into_any_element(),
+            CronMode::Hourly => row()
+                .child(self.cron_stepper(CronField::Minute, "Minute", cx))
+                .into_any_element(),
+            CronMode::Daily => row()
+                .child(self.cron_stepper(CronField::Hour, "Hour (UTC)", cx))
+                .child(self.cron_stepper(CronField::Minute, "Minute", cx))
+                .into_any_element(),
+            CronMode::Weekly => div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(self.cron_weekday_picker(cx))
+                .child(
+                    row()
+                        .child(self.cron_stepper(CronField::Hour, "Hour (UTC)", cx))
+                        .child(self.cron_stepper(CronField::Minute, "Minute", cx)),
+                )
+                .into_any_element(),
+            CronMode::Monthly => row()
+                .child(self.cron_stepper(CronField::Dom, "Day of month", cx))
+                .child(self.cron_stepper(CronField::Hour, "Hour (UTC)", cx))
+                .child(self.cron_stepper(CronField::Minute, "Minute", cx))
+                .into_any_element(),
+            CronMode::Custom => field("Cron (UTC)", &self.sched_cron).into_any_element(),
+        }
+    }
+
+    /// A `− value +` numeric stepper bound to one [`CronField`], clamped to that
+    /// field's range. Friendlier than free-typing numbers for a non-expert.
+    fn cron_stepper(
+        &self,
+        cron_field: CronField,
+        label: &'static str,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let val = self.state.cron_builder.value(cron_field);
+        let display = match cron_field {
+            CronField::Hour | CronField::Minute => format!("{val:02}"),
+            _ => val.to_string(),
+        };
+        let idx = cron_field as usize;
+        div().flex().flex_col().gap_1().child(faint(label)).child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                    ghost(("cron-dec", idx), "−", theme::TEXT).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.state.cron_builder.adjust(cron_field, -1);
+                            cx.notify();
+                        },
+                    )),
+                )
+                .child(
+                    div()
+                        .w(px(36.))
+                        .flex()
+                        .justify_center()
+                        .text_sm()
+                        .text_color(rgb(theme::TEXT))
+                        .child(display),
+                )
+                .child(
+                    ghost(("cron-inc", idx), "+", theme::TEXT).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.state.cron_builder.adjust(cron_field, 1);
+                            cx.notify();
+                        },
+                    )),
+                ),
+        )
+    }
+
+    /// Seven toggle pills (Sun…Sat) for Weekly mode; selecting none means daily.
+    fn cron_weekday_picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        const NAMES: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+        let mut pills = div().flex().flex_row().flex_wrap().gap_1();
+        for (i, name) in NAMES.into_iter().enumerate() {
+            let on = self.state.cron_builder.weekdays.contains(&(i as u32));
+            let day = i as u32;
+            pills = pills.child(
+                div()
+                    .id(("cron-dow", i))
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .text_xs()
+                    .border_1()
+                    .border_color(rgb(if on { theme::ACCENT } else { theme::BORDER }))
+                    .bg(rgb(if on { theme::PANEL_HOVER } else { theme::PANEL }))
+                    .text_color(rgb(if on { theme::TEXT } else { theme::MUTED }))
+                    .when(!on, |s| s.hover(|s| s.bg(rgb(theme::PANEL_HOVER))))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        toggle_filter(&mut this.state.cron_builder.weekdays, Some(day));
+                        cx.notify();
+                    }))
+                    .child(name),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(faint("Days"))
+            .child(pills)
+    }
+
+    /// The effective cron expression the form will submit: the builder's
+    /// rendering, or the raw field's text in `Custom` mode.
+    fn effective_cron(&self, cx: &mut Context<Self>) -> String {
+        match self.state.cron_builder.mode {
+            CronMode::Custom => self.sched_cron.read(cx).content(),
+            _ => self.state.cron_builder.to_cron(),
+        }
+    }
+
+    /// Live confirmation of the chosen cadence: a plain-English summary plus the
+    /// next few real fire times (computed by the `cron` crate — the same engine
+    /// that actually schedules), so the user sees exactly what they configured.
+    fn cron_preview(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mode = self.state.cron_builder.mode;
+        let expr = self.effective_cron(cx);
+        let trimmed = expr.trim();
+        let desc = if mode == CronMode::Custom {
+            if trimmed.is_empty() {
+                "Enter a cron expression".to_string()
+            } else {
+                format!("Custom: {trimmed}")
+            }
+        } else {
+            self.state.cron_builder.describe()
+        };
+        let runs = if trimmed.is_empty() {
+            Vec::new()
+        } else {
+            warren_core::scheduler::upcoming_labels(
+                &ScheduleSpec::new(trimmed),
+                format::now_secs(),
+                3,
+            )
+        };
+        let mut col = div().flex().flex_col().gap_1().child(muted(desc));
+        if !trimmed.is_empty() && runs.is_empty() {
+            col = col.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(theme::DANGER))
+                    .child("Invalid cron expression"),
+            );
+        } else if !runs.is_empty() {
+            col = col.child(faint(format!("Next: {}", runs.join("  ·  "))));
+        }
+        col
     }
 
     /// Wake-from-suspend toggle pill for the add-schedule form. When on, the

@@ -86,6 +86,30 @@ pub fn next_run(spec: &ScheduleSpec, after: Timestamp) -> Timestamp {
         .unwrap_or(i64::MAX)
 }
 
+/// The next `n` fire times (unix seconds UTC), strictly increasing, each after
+/// the previous. Empty if the expression is invalid. Used to preview a schedule
+/// before it is saved.
+pub fn upcoming(spec: &ScheduleSpec, after: Timestamp, n: usize) -> Vec<Timestamp> {
+    let Some(sched) = parse_cron(&spec.expr) else {
+        return Vec::new();
+    };
+    let dt = Utc
+        .timestamp_opt(after, 0)
+        .single()
+        .unwrap_or_else(|| Utc.timestamp_opt(0, 0).single().unwrap());
+    sched.after(&dt).take(n).map(|t| t.timestamp()).collect()
+}
+
+/// The next `n` fire times rendered as compact UTC labels ("Mon 06-30 09:30"),
+/// for previewing a schedule in a surface that has no date library of its own.
+pub fn upcoming_labels(spec: &ScheduleSpec, after: Timestamp, n: usize) -> Vec<String> {
+    upcoming(spec, after, n)
+        .into_iter()
+        .filter_map(|ts| Utc.timestamp_opt(ts, 0).single())
+        .map(|dt| dt.format("%a %m-%d %H:%M").to_string())
+        .collect()
+}
+
 /// Whether this schedule is due to fire at `now` (has not run since last opportunity).
 pub fn is_due(spec: &ScheduleSpec, last_run: Option<Timestamp>, now: Timestamp) -> bool {
     next_run(spec, last_run.unwrap_or(0)) <= now
@@ -123,5 +147,23 @@ mod tests {
         assert!(n > 0);
         assert!(is_due(&spec, None, n));
         assert!(!is_due(&spec, Some(n), n + 3600), "already ran → not due");
+    }
+
+    #[test]
+    fn upcoming_is_strictly_increasing() {
+        let spec = ScheduleSpec::new("30 9 * * *");
+        let runs = upcoming(&spec, 0, 3);
+        assert_eq!(runs.len(), 3);
+        assert!(runs[0] < runs[1] && runs[1] < runs[2]);
+        // 9:30 daily → consecutive runs are 24h apart.
+        assert_eq!(runs[1] - runs[0], 86_400);
+        assert_eq!(upcoming_labels(&spec, 0, 3).len(), 3);
+    }
+
+    #[test]
+    fn upcoming_empty_on_invalid_expr() {
+        let spec = ScheduleSpec::new("not a cron");
+        assert!(upcoming(&spec, 0, 3).is_empty());
+        assert!(upcoming_labels(&spec, 0, 3).is_empty());
     }
 }

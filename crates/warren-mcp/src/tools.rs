@@ -174,6 +174,14 @@ pub fn list() -> Value {
             "properties": {"id": {"type": "string"}},
             "required": ["id"]
         })),
+        tool("schedule_set_wake", "Toggle a schedule's wake-from-suspend flag by id. After changing it, run `warren timer wake-sync` (sudo) to (re)arm the RTC alarm. Internal config toggle (no outward act, no gate bypass), so it's allowed here.", json!({
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "wake": {"type": "boolean", "description": "true to wake the machine from suspend for this schedule, false to stop. Re-run `warren timer wake-sync` (sudo) after."}
+            },
+            "required": ["id","wake"]
+        })),
         // sensor surface commented out for now — see audit task
         // 2026-06-26-003-comment-out-sensor-surface-cli-mcp-ui-for-now.
         // tool("sensor_list", "List sensors bound to the workspace (what it observes).", json!({"type": "object", "properties": {}})),
@@ -299,7 +307,9 @@ pub fn call(eng: &Engine, ws: &str, name: &str, args: &Value) -> Result<String, 
             let states = parse_states(args, "state")?;
             let limit = i64_or(args, "limit", 50);
             let offset = i64_or(args, "offset", 0);
-            let (tasks, total) = eng.list_tasks_page(ws, &states, limit, offset).map_err(map)?;
+            let (tasks, total) = eng
+                .list_tasks_page(ws, &states, limit, offset)
+                .map_err(map)?;
             Ok(
                 json!({"tasks": tasks, "total": total, "offset": offset, "limit": limit})
                     .to_string(),
@@ -451,6 +461,12 @@ pub fn call(eng: &Engine, ws: &str, name: &str, args: &Value) -> Result<String, 
         "schedule_remove" => {
             eng.remove_schedule(ws, req_str(args, "id")?).map_err(map)?;
             Ok("removed".into())
+        }
+        "schedule_set_wake" => {
+            let id = req_str(args, "id")?;
+            let wake = req_bool(args, "wake")?;
+            let s = eng.set_schedule_wake(ws, id, wake).map_err(map)?;
+            Ok(to_text(&s))
         }
         // sensor surface commented out for now — see audit task
         // 2026-06-26-003-comment-out-sensor-surface-cli-mcp-ui-for-now.
