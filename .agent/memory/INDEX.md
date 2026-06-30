@@ -30,6 +30,7 @@ tags: [memory, index]
 - [`gpui-selectable-readonly-text`](patterns/gpui-selectable-readonly-text.md) — read-only selectable/copyable text without an input: wrap `StyledText` (dodges the request_layout height problem) + selection in `with_element_state`; `sel`/`sel_muted`/`sel_faint`, funnel grep-enforced.
 - [`gpui-inflight-button-spinner`](patterns/gpui-inflight-button-spinner.md) — button "working…" feedback: in-flight flag/map → `cx.notify()` → spawn with a ~400ms timer floor → run → clear → notify; `spinner()` on the active control, dim the rest. `start_refresh` (bool) + `start_integration_op`/`int_button` (per-id map).
 - [`sqlite-dynamic-in-clause`](patterns/sqlite-dynamic-in-clause.md) — multi-value filters take `&[T]` (empty = all) + dynamic `IN (?, …)` via `params_from_iter`; "All = empty collection" unifies UI multi-select / CLI repeatable flag / MCP array. Bind query_map to a local (E0597).
+- [`markdown-diagram-cli-renderers`](patterns/markdown-diagram-cli-renderers.md) — GPUI markdown Mermaid renders in-process; DOT/PlantUML/Vega-Lite render through local SVG CLIs (`dot`, `plantuml`, `vl2svg`) and fall back to source with install hints when missing.
 
 ## Lessons
 - [`sqlite-sys-pin-stable-rust`](lessons/sqlite-sys-pin-stable-rust.md) — pin `libsqlite3-sys =0.35` / `rusqlite 0.37`; newer sys uses unstable `cfg_select!` and won't build on stable rustc.

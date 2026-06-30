@@ -18,8 +18,12 @@
 //! the expanded/collapsed bit (Feed keeps it in `expanded_briefs`); we just
 //! report `has_more` so it knows whether to draw the toggle.
 
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::io::Write;
 use std::ops::Range;
-use std::sync::Arc;
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use gpui::AnyElement;
 use gpui::{
@@ -543,13 +547,7 @@ fn render_block(seed: usize, id: &mut usize, block: &Block) -> AnyElement {
             .text_color(rgb(theme::TEXT))
             .child(inline_el(seed, id, inline))
             .into_any_element(),
-        Block::Code { info, text } => {
-            if is_mermaid_info(info) && is_supported_mermaid(text) {
-                render_mermaid(seed, id, text, info.as_deref())
-            } else {
-                render_code(seed, id, text, info.as_deref(), None)
-            }
-        }
+        Block::Code { info, text } => render_fenced_code(seed, id, text, info.as_deref()),
         Block::Quote(inner) => {
             let children: Vec<AnyElement> =
                 inner.iter().map(|b| render_block(seed, id, b)).collect();
@@ -686,10 +684,38 @@ fn render_code(
         .into_any_element()
 }
 
-fn render_mermaid(seed: usize, id: &mut usize, code: &str, info: Option<&str>) -> AnyElement {
-    match render_mermaid_svg(code) {
+fn render_fenced_code(seed: usize, id: &mut usize, code: &str, info: Option<&str>) -> AnyElement {
+    match diagram_kind(info) {
+        Some(kind @ DiagramKind::Mermaid) if is_supported_mermaid(code) => {
+            render_svg_diagram(seed, id, kind, code, info, || render_mermaid_svg(code))
+        }
+        Some(kind @ DiagramKind::Dot) => {
+            render_svg_diagram(seed, id, kind, code, info, || render_dot_svg(code))
+        }
+        Some(kind @ DiagramKind::PlantUml) => {
+            render_svg_diagram(seed, id, kind, code, info, || render_plantuml_svg(code))
+        }
+        Some(kind @ DiagramKind::VegaLite) => {
+            render_svg_diagram(seed, id, kind, code, info, || render_vega_lite_svg(code))
+        }
+        _ => render_code(seed, id, code, info, None),
+    }
+}
+
+fn render_svg_diagram<F>(
+    seed: usize,
+    id: &mut usize,
+    kind: DiagramKind,
+    code: &str,
+    info: Option<&str>,
+    render: F,
+) -> AnyElement
+where
+    F: FnOnce() -> anyhow::Result<String>,
+{
+    match cached_diagram_svg(kind, code, render) {
         Ok(svg) => {
-            let source = Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()));
+            let source = Arc::new(Image::from_bytes(ImageFormat::Svg, svg.as_bytes().to_vec()));
             let scroll_id = next_id(seed, id);
             div()
                 .min_w_0()
@@ -703,7 +729,7 @@ fn render_mermaid(seed: usize, id: &mut usize, code: &str, info: Option<&str>) -
                         .mb_2()
                         .text_xs()
                         .text_color(rgb(theme::MUTED))
-                        .child("mermaid"),
+                        .child(kind.label()),
                 )
                 .child(
                     div()
@@ -714,14 +740,37 @@ fn render_mermaid(seed: usize, id: &mut usize, code: &str, info: Option<&str>) -
                 )
                 .into_any_element()
         }
-        Err(err) => render_code(
-            seed,
-            id,
-            code,
-            info,
-            Some(format!("render failed: {err:#}")),
-        ),
+        Err(err) => render_code(seed, id, code, info, Some(format!("render failed: {err}"))),
     }
+}
+
+fn cached_diagram_svg<F>(kind: DiagramKind, code: &str, render: F) -> Result<Arc<str>, Arc<str>>
+where
+    F: FnOnce() -> anyhow::Result<String>,
+{
+    let key = DiagramCacheKey::new(kind, code);
+    if let Some(cached) = diagram_cache()
+        .lock()
+        .ok()
+        .and_then(|c| c.get(&key).cloned())
+    {
+        return cached.into_result();
+    }
+
+    let rendered = match render() {
+        Ok(svg) => DiagramCacheValue::Svg(Arc::from(svg)),
+        Err(err) => DiagramCacheValue::Error(Arc::from(format!("{err:#}"))),
+    };
+
+    if let Ok(mut cache) = diagram_cache().lock() {
+        cache.insert(key, rendered.clone());
+    }
+    rendered.into_result()
+}
+
+fn diagram_cache() -> &'static Mutex<HashMap<DiagramCacheKey, DiagramCacheValue>> {
+    static CACHE: OnceLock<Mutex<HashMap<DiagramCacheKey, DiagramCacheValue>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 fn render_mermaid_svg(code: &str) -> anyhow::Result<String> {
@@ -732,6 +781,71 @@ fn render_mermaid_svg(code: &str) -> anyhow::Result<String> {
             ..RenderOptions::default()
         },
     )
+}
+
+fn render_dot_svg(code: &str) -> anyhow::Result<String> {
+    render_command_svg(
+        "dot",
+        &["-Tsvg"],
+        code,
+        "install Graphviz, e.g. `sudo apt install graphviz`",
+    )
+}
+
+fn render_plantuml_svg(code: &str) -> anyhow::Result<String> {
+    render_command_svg(
+        "plantuml",
+        &["-tsvg", "-pipe"],
+        code,
+        "install PlantUML, e.g. `sudo apt install plantuml`",
+    )
+}
+
+fn render_vega_lite_svg(code: &str) -> anyhow::Result<String> {
+    render_command_svg(
+        "vl2svg",
+        &[],
+        code,
+        "install the Vega-Lite CLI, e.g. `npm install -g vega-lite`",
+    )
+}
+
+fn render_command_svg(
+    program: &'static str,
+    args: &[&str],
+    stdin_text: &str,
+    install_hint: &'static str,
+) -> anyhow::Result<String> {
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                anyhow::anyhow!("missing renderer `{program}` ({install_hint})")
+            } else {
+                anyhow::anyhow!("failed to start `{program}`: {err}")
+            }
+        })?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(stdin_text.as_bytes())?;
+    }
+
+    let output = child.wait_with_output()?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let detail = if stderr.is_empty() {
+            format!("exit status {}", output.status)
+        } else {
+            stderr
+        };
+        anyhow::bail!("`{program}` render failed: {detail}");
+    }
+
+    Ok(String::from_utf8(output.stdout)?)
 }
 
 fn mermaid_theme() -> Theme {
@@ -766,10 +880,69 @@ fn hex(c: u32) -> String {
     format!("#{c:06x}")
 }
 
-fn is_mermaid_info(info: &Option<String>) -> bool {
-    info.as_deref()
-        .and_then(|s| s.split_whitespace().next())
-        .is_some_and(|lang| lang.eq_ignore_ascii_case("mermaid"))
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+enum DiagramKind {
+    Mermaid,
+    Dot,
+    PlantUml,
+    VegaLite,
+}
+
+impl DiagramKind {
+    fn label(self) -> &'static str {
+        match self {
+            DiagramKind::Mermaid => "mermaid",
+            DiagramKind::Dot => "dot",
+            DiagramKind::PlantUml => "plantuml",
+            DiagramKind::VegaLite => "vega-lite",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+struct DiagramCacheKey {
+    kind: DiagramKind,
+    len: usize,
+    hash: u64,
+}
+
+impl DiagramCacheKey {
+    fn new(kind: DiagramKind, code: &str) -> Self {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        kind.hash(&mut hasher);
+        code.hash(&mut hasher);
+        Self {
+            kind,
+            len: code.len(),
+            hash: hasher.finish(),
+        }
+    }
+}
+
+#[derive(Clone)]
+enum DiagramCacheValue {
+    Svg(Arc<str>),
+    Error(Arc<str>),
+}
+
+impl DiagramCacheValue {
+    fn into_result(self) -> Result<Arc<str>, Arc<str>> {
+        match self {
+            DiagramCacheValue::Svg(svg) => Ok(svg),
+            DiagramCacheValue::Error(err) => Err(err),
+        }
+    }
+}
+
+fn diagram_kind(info: Option<&str>) -> Option<DiagramKind> {
+    let lang = info?.split_whitespace().next()?.to_ascii_lowercase();
+    match lang.as_str() {
+        "mermaid" => Some(DiagramKind::Mermaid),
+        "dot" | "graphviz" => Some(DiagramKind::Dot),
+        "plantuml" | "puml" => Some(DiagramKind::PlantUml),
+        "vega-lite" | "vegalite" | "vl" => Some(DiagramKind::VegaLite),
+        _ => None,
+    }
 }
 
 fn is_supported_mermaid(source: &str) -> bool {

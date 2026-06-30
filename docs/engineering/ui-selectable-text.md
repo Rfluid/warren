@@ -3,7 +3,7 @@ title: "Warren — read-only selectable text (GPUI)"
 status: current
 version: 0.2.0
 last_updated: 2026-06-23
-last_verified: 2026-06-23
+last_verified: 2026-06-29
 source_refs:
   - path: crates/warren-ui/src/app/selectable_text.rs
   - path: crates/warren-ui/src/app/markdown.rs
