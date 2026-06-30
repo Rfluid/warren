@@ -19,22 +19,24 @@
 //! report `has_more` so it knows whether to draw the toggle.
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 use std::io::Write;
 use std::ops::Range;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
-use gpui::AnyElement;
 use gpui::{
-    div, img, px, rgb, FontStyle, FontWeight, HighlightStyle, Hsla, Image, ImageFormat,
+    div, img, px, rgb, svg, FontStyle, FontWeight, HighlightStyle, Hsla, Image, ImageFormat,
     InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
-    StrikethroughStyle, Styled, UnderlineStyle,
+    StrikethroughStyle, Styled,
 };
+use gpui::{AnyElement, App, ClipboardItem, Context, ElementId, Entity, RenderOnce, Window};
 use mermaid_rs_renderer::{render_with_options, RenderOptions, Theme};
-use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
-use super::selectable_text::{sel, sel_styled};
+use super::selectable_text::{sel, sel_linked, sel_styled};
 use super::theme;
 
 /// A run of text plus the inline style spans painted over it (byte ranges into
@@ -43,6 +45,7 @@ use super::theme;
 struct Inline {
     text: String,
     runs: Vec<(Range<usize>, HighlightStyle)>,
+    links: Vec<(Range<usize>, SharedString)>,
 }
 
 /// One parsed block. Mirrors the handful of CommonMark block kinds a brief uses.
@@ -75,7 +78,6 @@ enum Block {
 /// hides anything (so the caller can decide to draw a see-more toggle).
 pub struct Rendered {
     pub elements: Vec<AnyElement>,
-    pub has_more: bool,
 }
 
 /// Parse `source` as CommonMark and render it to GPUI elements.
@@ -84,7 +86,14 @@ pub struct Rendered {
 /// collide). When `!expanded`, only the leading blocks that fit `collapse_limit`
 /// plaintext chars are rendered; `has_more` is set from the *full* length so the
 /// toggle stays put across expand/collapse.
-pub fn render(seed: usize, source: &str, expanded: bool, collapse_limit: usize) -> Rendered {
+pub fn render(
+    seed: usize,
+    source: &str,
+    expanded: bool,
+    collapse_limit: usize,
+    diagram_code: &HashSet<String>,
+    diagram_control: &mut dyn FnMut(String, bool) -> AnyElement,
+) -> Rendered {
     let blocks = parse(source);
     let total: usize = blocks.iter().map(Block::text_len).sum();
     let has_more = total > collapse_limit;
@@ -98,9 +107,13 @@ pub fn render(seed: usize, source: &str, expanded: bool, collapse_limit: usize) 
     let mut id = 0usize;
     let elements = shown
         .iter()
-        .map(|b| render_block(seed, &mut id, b))
+        .map(|b| render_block(seed, &mut id, b, diagram_code, diagram_control))
         .collect();
-    Rendered { elements, has_more }
+    Rendered { elements }
+}
+
+pub fn has_more(source: &str, collapse_limit: usize) -> bool {
+    parse(source).iter().map(Block::text_len).sum::<usize>() > collapse_limit
 }
 
 /// Render the original markdown source as a selectable, horizontally-scrollable
@@ -299,25 +312,35 @@ fn collect_table(ev: &[Event], i: &mut usize) -> (Vec<Inline>, Vec<Vec<Inline>>)
 /// accumulating text and pushing a style run per styled segment.
 fn collect_inline(ev: &[Event], i: &mut usize) -> Inline {
     let mut inl = Inline::default();
-    // Stack of active inline styles; the closing `End` for each pops one.
+    // Stack of active inline styles; only inline `TagEnd`s close these.
     let mut stack: Vec<Sty> = Vec::new();
     while *i < ev.len() {
         let e = &ev[*i];
         *i += 1;
         match e {
-            Event::Start(tag) => stack.push(classify(tag)),
-            Event::End(_) => {
-                if stack.pop().is_none() {
-                    break; // the container's own End
+            Event::Start(tag) => {
+                if let Some(style) = classify_start(tag) {
+                    stack.push(style);
+                }
+            }
+            Event::End(end) => {
+                if let Some(style) = classify_end(end) {
+                    if let Some(pos) = stack.iter().rposition(|s| s.same_kind(&style)) {
+                        stack.remove(pos);
+                    }
+                } else {
+                    break; // the paragraph/heading/table-cell container End
                 }
             }
             Event::Text(t) | Event::Html(t) | Event::InlineHtml(t) => {
-                inl.push(t, active_style(&stack))
+                inl.push(t, active_style(&stack), active_link(&stack))
             }
-            Event::Code(t) => inl.push(t, Some(code_run())),
-            Event::SoftBreak => inl.push(" ", None),
-            Event::HardBreak => inl.push("\n", None),
-            Event::TaskListMarker(done) => inl.push(if *done { "✓ " } else { "○ " }, None),
+            Event::Code(t) => inl.push(t, Some(code_run()), active_link(&stack)),
+            Event::SoftBreak => inl.push(" ", None, active_link(&stack)),
+            Event::HardBreak => inl.push("\n", None, active_link(&stack)),
+            Event::TaskListMarker(done) => {
+                inl.push(if *done { "✓ " } else { "○ " }, None, active_link(&stack))
+            }
             _ => {}
         }
     }
@@ -328,18 +351,37 @@ fn collect_inline(ev: &[Event], i: &mut usize) -> Inline {
 /// `Start` — stops at the first `End` or block-level `Start`.
 fn collect_inline_loose(ev: &[Event], i: &mut usize) -> Inline {
     let mut inl = Inline::default();
+    let mut stack: Vec<Sty> = Vec::new();
     while *i < ev.len() {
         match &ev[*i] {
             Event::Text(t) | Event::Html(t) | Event::InlineHtml(t) => {
-                inl.push(t, None);
+                inl.push(t, active_style(&stack), active_link(&stack));
                 *i += 1;
             }
+            Event::Start(tag) => {
+                if let Some(style) = classify_start(tag) {
+                    stack.push(style);
+                    *i += 1;
+                } else {
+                    break;
+                }
+            }
+            Event::End(end) => {
+                if let Some(style) = classify_end(end) {
+                    if let Some(pos) = stack.iter().rposition(|s| s.same_kind(&style)) {
+                        stack.remove(pos);
+                    }
+                    *i += 1;
+                } else {
+                    break;
+                }
+            }
             Event::Code(t) => {
-                inl.push(t, Some(code_run()));
+                inl.push(t, Some(code_run()), active_link(&stack));
                 *i += 1;
             }
             Event::SoftBreak | Event::HardBreak => {
-                inl.push(" ", None);
+                inl.push(" ", None, active_link(&stack));
                 *i += 1;
             }
             _ => break,
@@ -349,22 +391,49 @@ fn collect_inline_loose(ev: &[Event], i: &mut usize) -> Inline {
 }
 
 /// Inline style kinds tracked on the active-style stack.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum Sty {
     Bold,
     Italic,
     Strike,
-    Link,
+    Link(SharedString),
     Other,
 }
 
-fn classify(tag: &Tag) -> Sty {
+impl Sty {
+    fn same_kind(&self, other: &Sty) -> bool {
+        matches!(
+            (self, other),
+            (Sty::Bold, Sty::Bold)
+                | (Sty::Italic, Sty::Italic)
+                | (Sty::Strike, Sty::Strike)
+                | (Sty::Link(_), Sty::Link(_))
+                | (Sty::Other, Sty::Other)
+        )
+    }
+}
+
+fn classify_start(tag: &Tag) -> Option<Sty> {
     match tag {
-        Tag::Strong => Sty::Bold,
-        Tag::Emphasis => Sty::Italic,
-        Tag::Strikethrough => Sty::Strike,
-        Tag::Link { .. } => Sty::Link,
-        _ => Sty::Other,
+        Tag::Strong => Some(Sty::Bold),
+        Tag::Emphasis => Some(Sty::Italic),
+        Tag::Strikethrough => Some(Sty::Strike),
+        Tag::Link { dest_url, .. } => Some(Sty::Link(dest_url.to_string().into())),
+        // Keep image alt text inside the current inline flow even though Warren
+        // does not render inline image nodes yet.
+        Tag::Image { .. } => Some(Sty::Other),
+        _ => None,
+    }
+}
+
+fn classify_end(tag: &TagEnd) -> Option<Sty> {
+    match tag {
+        TagEnd::Strong => Some(Sty::Bold),
+        TagEnd::Emphasis => Some(Sty::Italic),
+        TagEnd::Strikethrough => Some(Sty::Strike),
+        TagEnd::Link => Some(Sty::Link("".into())),
+        TagEnd::Image => Some(Sty::Other),
+        _ => None,
     }
 }
 
@@ -381,7 +450,7 @@ fn heading_level(l: HeadingLevel) -> u8 {
 
 impl Inline {
     /// Append `s`; if `style` is set, record a run covering exactly that segment.
-    fn push(&mut self, s: &str, style: Option<HighlightStyle>) {
+    fn push(&mut self, s: &str, style: Option<HighlightStyle>, link: Option<SharedString>) {
         if s.is_empty() {
             return;
         }
@@ -389,6 +458,9 @@ impl Inline {
         self.text.push_str(s);
         if let Some(style) = style {
             self.runs.push((start..self.text.len(), style));
+        }
+        if let Some(link) = link {
+            self.links.push((start..self.text.len(), link));
         }
     }
 
@@ -415,8 +487,14 @@ impl Inline {
             .filter(|(r, _)| r.start < cut)
             .map(|(r, s)| (r.start..r.end.min(cut), *s))
             .collect();
+        let links = self
+            .links
+            .iter()
+            .filter(|(r, _)| r.start < cut)
+            .map(|(r, url)| (r.start..r.end.min(cut), url.clone()))
+            .collect();
         text.push('…');
-        Inline { text, runs }
+        Inline { text, runs, links }
     }
 }
 
@@ -429,12 +507,12 @@ fn hsla(c: u32) -> Hsla {
 /// Combine the active stack into one highlight (leaving `color: None` so plain
 /// runs keep the parent's color). Returns `None` when nothing is active.
 fn active_style(stack: &[Sty]) -> Option<HighlightStyle> {
-    let any = |k: Sty| stack.contains(&k);
+    let any = |k: Sty| stack.iter().any(|style| style.same_kind(&k));
     let (bold, italic, strike, link) = (
         any(Sty::Bold),
         any(Sty::Italic),
         any(Sty::Strike),
-        any(Sty::Link),
+        stack.iter().any(|style| matches!(style, Sty::Link(_))),
     );
     if !(bold || italic || strike || link) {
         return None;
@@ -454,13 +532,15 @@ fn active_style(stack: &[Sty]) -> Option<HighlightStyle> {
     }
     if link {
         h.color = Some(hsla(theme::ACCENT));
-        h.underline = Some(UnderlineStyle {
-            thickness: px(1.),
-            color: Some(hsla(theme::ACCENT)),
-            wavy: false,
-        });
     }
     Some(h)
+}
+
+fn active_link(stack: &[Sty]) -> Option<SharedString> {
+    stack.iter().rev().find_map(|style| match style {
+        Sty::Link(url) => Some(url.clone()),
+        _ => None,
+    })
 }
 
 /// Inline `code` run: a subtle chip behind the glyphs (GPUI can't swap font
@@ -528,7 +608,13 @@ fn next_id(seed: usize, id: &mut usize) -> (&'static str, usize) {
     ("md", seed.wrapping_mul(4096).wrapping_add(n))
 }
 
-fn render_block(seed: usize, id: &mut usize, block: &Block) -> AnyElement {
+fn render_block(
+    seed: usize,
+    id: &mut usize,
+    block: &Block,
+    diagram_code: &HashSet<String>,
+    diagram_control: &mut dyn FnMut(String, bool) -> AnyElement,
+) -> AnyElement {
     match block {
         Block::Heading { level, inline } => {
             let base = div()
@@ -547,10 +633,19 @@ fn render_block(seed: usize, id: &mut usize, block: &Block) -> AnyElement {
             .text_color(rgb(theme::TEXT))
             .child(inline_el(seed, id, inline))
             .into_any_element(),
-        Block::Code { info, text } => render_fenced_code(seed, id, text, info.as_deref()),
+        Block::Code { info, text } => render_fenced_code(
+            seed,
+            id,
+            text,
+            info.as_deref(),
+            diagram_code,
+            diagram_control,
+        ),
         Block::Quote(inner) => {
-            let children: Vec<AnyElement> =
-                inner.iter().map(|b| render_block(seed, id, b)).collect();
+            let children: Vec<AnyElement> = inner
+                .iter()
+                .map(|b| render_block(seed, id, b, diagram_code, diagram_control))
+                .collect();
             div()
                 .flex()
                 .flex_col()
@@ -576,8 +671,10 @@ fn render_block(seed: usize, id: &mut usize, block: &Block) -> AnyElement {
                     } else {
                         "•".to_string()
                     };
-                    let body: Vec<AnyElement> =
-                        item.iter().map(|b| render_block(seed, id, b)).collect();
+                    let body: Vec<AnyElement> = item
+                        .iter()
+                        .map(|b| render_block(seed, id, b, diagram_code, diagram_control))
+                        .collect();
                     div()
                         .flex()
                         .flex_row()
@@ -641,7 +738,9 @@ fn render_code(
     info: Option<&str>,
     note: Option<String>,
 ) -> AnyElement {
+    let copy = code_copy_button(next_id(seed, id), code.to_string(), true);
     let mut block = div()
+        .group("code_block")
         .min_w_0()
         .p_2()
         .rounded_md()
@@ -652,7 +751,7 @@ fn render_code(
         .text_color(rgb(theme::TEXT))
         .font_family("monospace");
 
-    if info.is_some() || note.is_some() {
+    {
         let label = info
             .and_then(|s| s.split_whitespace().next())
             .unwrap_or("code")
@@ -667,7 +766,9 @@ fn render_code(
                 .text_color(rgb(theme::MUTED))
                 .font_family("sans-serif")
                 .child(label)
-                .children(note.map(|n| div().child(n))),
+                .children(note.map(|n| div().child(n)))
+                .child(div().flex_1())
+                .child(copy),
         );
     }
 
@@ -684,20 +785,55 @@ fn render_code(
         .into_any_element()
 }
 
-fn render_fenced_code(seed: usize, id: &mut usize, code: &str, info: Option<&str>) -> AnyElement {
+fn render_fenced_code(
+    seed: usize,
+    id: &mut usize,
+    code: &str,
+    info: Option<&str>,
+    diagram_code: &HashSet<String>,
+    diagram_control: &mut dyn FnMut(String, bool) -> AnyElement,
+) -> AnyElement {
     match diagram_kind(info) {
-        Some(kind @ DiagramKind::Mermaid) if is_supported_mermaid(code) => {
-            render_svg_diagram(seed, id, kind, code, info, || render_mermaid_svg(code))
-        }
-        Some(kind @ DiagramKind::Dot) => {
-            render_svg_diagram(seed, id, kind, code, info, || render_dot_svg(code))
-        }
-        Some(kind @ DiagramKind::PlantUml) => {
-            render_svg_diagram(seed, id, kind, code, info, || render_plantuml_svg(code))
-        }
-        Some(kind @ DiagramKind::VegaLite) => {
-            render_svg_diagram(seed, id, kind, code, info, || render_vega_lite_svg(code))
-        }
+        Some(kind @ DiagramKind::Mermaid) if is_supported_mermaid(code) => render_svg_diagram(
+            seed,
+            id,
+            kind,
+            code,
+            info,
+            diagram_code,
+            diagram_control,
+            || render_mermaid_svg(code),
+        ),
+        Some(kind @ DiagramKind::Dot) => render_svg_diagram(
+            seed,
+            id,
+            kind,
+            code,
+            info,
+            diagram_code,
+            diagram_control,
+            || render_dot_svg(code),
+        ),
+        Some(kind @ DiagramKind::PlantUml) => render_svg_diagram(
+            seed,
+            id,
+            kind,
+            code,
+            info,
+            diagram_code,
+            diagram_control,
+            || render_plantuml_svg(code),
+        ),
+        Some(kind @ DiagramKind::VegaLite) => render_svg_diagram(
+            seed,
+            id,
+            kind,
+            code,
+            info,
+            diagram_code,
+            diagram_control,
+            || render_vega_lite_svg(code),
+        ),
         _ => render_code(seed, id, code, info, None),
     }
 }
@@ -708,6 +844,8 @@ fn render_svg_diagram<F>(
     kind: DiagramKind,
     code: &str,
     info: Option<&str>,
+    diagram_code: &HashSet<String>,
+    diagram_control: &mut dyn FnMut(String, bool) -> AnyElement,
     render: F,
 ) -> AnyElement
 where
@@ -717,7 +855,23 @@ where
         Ok(svg) => {
             let source = Arc::new(Image::from_bytes(ImageFormat::Svg, svg.as_bytes().to_vec()));
             let scroll_id = next_id(seed, id);
+            let key = diagram_key(kind, code);
+            let showing_code = diagram_code.contains(&key);
+            let control = diagram_control(key, showing_code);
+            let body = if showing_code {
+                render_code(seed, id, code, info, None)
+            } else {
+                div()
+                    .id(scroll_id)
+                    .w_full()
+                    .overflow_x_scroll()
+                    .child(img(source).max_w_full())
+                    .into_any_element()
+            };
+            let copy = (!showing_code)
+                .then(|| code_copy_button(next_id(seed, id), code.to_string(), true));
             div()
+                .group("code_block")
                 .min_w_0()
                 .p_2()
                 .rounded_md()
@@ -726,18 +880,20 @@ where
                 .border_color(rgb(theme::BORDER))
                 .child(
                     div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
                         .mb_2()
                         .text_xs()
                         .text_color(rgb(theme::MUTED))
-                        .child(kind.label()),
+                        .child(kind.label())
+                        .child(div().flex_1())
+                        .children(copy)
+                        .child(control),
                 )
-                .child(
-                    div()
-                        .id(scroll_id)
-                        .w_full()
-                        .overflow_x_scroll()
-                        .child(img(source).max_w_full()),
-                )
+                .child(body)
                 .into_any_element()
         }
         Err(err) => render_code(seed, id, code, info, Some(format!("render failed: {err}"))),
@@ -850,20 +1006,20 @@ fn render_command_svg(
 
 fn mermaid_theme() -> Theme {
     let mut t = Theme::modern();
-    t.background = hex(theme::SURFACE);
-    t.primary_color = hex(theme::PANEL_HOVER);
+    t.background = hex(theme::PANEL);
+    t.primary_color = hex(theme::SURFACE);
     t.primary_text_color = hex(theme::TEXT);
     t.primary_border_color = hex(theme::BORDER);
-    t.line_color = hex(theme::MUTED);
-    t.secondary_color = hex(theme::PANEL);
-    t.tertiary_color = hex(theme::SURFACE);
-    t.edge_label_background = hex(theme::SURFACE);
+    t.line_color = hex(theme::BORDER);
+    t.secondary_color = hex(theme::PANEL_HOVER);
+    t.tertiary_color = hex(theme::PANEL_HOVER);
+    t.edge_label_background = hex(theme::PANEL);
     t.cluster_background = hex(theme::PANEL);
     t.cluster_border = hex(theme::BORDER);
     t.sequence_actor_fill = hex(theme::PANEL_HOVER);
     t.sequence_actor_border = hex(theme::BORDER);
     t.sequence_actor_line = hex(theme::MUTED);
-    t.sequence_note_fill = "#2d2a1f".to_string();
+    t.sequence_note_fill = hex(theme::SURFACE);
     t.sequence_note_border = hex(theme::GATE);
     t.sequence_activation_fill = hex(theme::PANEL);
     t.sequence_activation_border = hex(theme::BORDER);
@@ -876,8 +1032,108 @@ fn mermaid_theme() -> Theme {
     t
 }
 
+fn diagram_key(kind: DiagramKind, code: &str) -> String {
+    let key = DiagramCacheKey::new(kind, code);
+    format!("{}:{}:{:016x}", kind.label(), key.len, key.hash)
+}
+
 fn hex(c: u32) -> String {
     format!("#{c:06x}")
+}
+
+const COPIED_STATE_DURATION: Duration = Duration::from_secs(2);
+
+struct CodeCopyState {
+    copied_at: Option<Instant>,
+}
+
+impl CodeCopyState {
+    fn new(_window: &mut Window, _cx: &mut Context<Self>) -> Self {
+        Self { copied_at: None }
+    }
+
+    fn is_copied(&self) -> bool {
+        self.copied_at
+            .is_some_and(|copied_at| copied_at.elapsed() < COPIED_STATE_DURATION)
+    }
+}
+
+#[derive(IntoElement)]
+struct CodeCopyButton {
+    id: ElementId,
+    code: SharedString,
+    visible_on_hover: bool,
+}
+
+fn code_copy_button(
+    id: impl Into<ElementId>,
+    code: impl Into<SharedString>,
+    visible_on_hover: bool,
+) -> AnyElement {
+    CodeCopyButton {
+        id: id.into(),
+        code: code.into(),
+        visible_on_hover,
+    }
+    .into_any_element()
+}
+
+impl RenderOnce for CodeCopyButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state: Entity<CodeCopyState> =
+            window.use_keyed_state(self.id.clone(), cx, CodeCopyState::new);
+        let is_copied = state.read(cx).is_copied();
+        let icon = if is_copied {
+            "icons/check.svg"
+        } else {
+            "icons/copy.svg"
+        };
+        let color = if is_copied { theme::OK } else { theme::MUTED };
+        let code = self.code.clone();
+        let state_for_click = state.clone();
+
+        let mut button = div()
+            .id(self.id)
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(20.))
+            .rounded_md()
+            .cursor_pointer()
+            .bg(rgb(theme::SURFACE))
+            .border_1()
+            .border_color(rgb(theme::BORDER))
+            .hover(|s| s.bg(rgb(theme::PANEL_HOVER)))
+            .child(
+                svg()
+                    .path(icon)
+                    .size(px(13.))
+                    .text_color(rgb(color))
+                    .flex_shrink_0(),
+            )
+            .on_click(move |_, _window, cx| {
+                state_for_click.update(cx, |state, _cx| {
+                    state.copied_at = Some(Instant::now());
+                });
+                cx.stop_propagation();
+                cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()));
+
+                let state_id = state_for_click.entity_id();
+                cx.spawn(async move |cx| {
+                    cx.background_executor().timer(COPIED_STATE_DURATION).await;
+                    cx.update(|cx| cx.notify(state_id)).ok();
+                })
+                .detach();
+            });
+
+        if self.visible_on_hover && !is_copied {
+            button = button
+                .opacity(0.0)
+                .group_hover("code_block", |s| s.opacity(1.0));
+        }
+
+        button
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -1012,9 +1268,76 @@ fn table_row(
 /// A selectable text run for one inline block, with its style highlights.
 fn inline_el(seed: usize, id: &mut usize, inline: &Inline) -> AnyElement {
     let text: SharedString = inline.text.clone().into();
-    if inline.runs.is_empty() {
+    if inline.runs.is_empty() && inline.links.is_empty() {
         sel(next_id(seed, id), text).into_any_element()
-    } else {
+    } else if inline.links.is_empty() {
         sel_styled(next_id(seed, id), text, inline.runs.clone()).into_any_element()
+    } else {
+        sel_linked(
+            next_id(seed, id),
+            text,
+            inline.runs.clone(),
+            inline.links.clone(),
+        )
+        .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_link_text_and_trailing_punctuation_inside_list_item() {
+        let blocks = parse(
+            "- Links should be styled normally: [Mermaid syntax](https://mermaid.js.org/intro/).",
+        );
+
+        let Block::List { items, .. } = &blocks[0] else {
+            panic!("expected list");
+        };
+        let Block::Paragraph(inline) = &items[0][0] else {
+            panic!("expected list item paragraph");
+        };
+
+        assert_eq!(
+            inline.text,
+            "Links should be styled normally: Mermaid syntax."
+        );
+
+        let start = inline.text.find("Mermaid syntax").unwrap();
+        let end = start + "Mermaid syntax".len();
+        assert!(inline.runs.iter().any(|(range, style)| {
+            range == &(start..end) && style.color == Some(hsla(theme::ACCENT))
+        }));
+        assert!(inline.links.iter().any(|(range, url)| {
+            range == &(start..end) && url.as_ref() == "https://mermaid.js.org/intro/"
+        }));
+    }
+
+    #[test]
+    fn keeps_nested_list_text_after_inline_code_and_link() {
+        let blocks = parse(
+            "- A nested list should keep indentation:\n  - first child with [link](https://example.com) and `code`\n  - second child",
+        );
+
+        let Block::List { items, .. } = &blocks[0] else {
+            panic!("expected outer list");
+        };
+        let Block::List {
+            items: child_items, ..
+        } = &items[0][1]
+        else {
+            panic!("expected nested list");
+        };
+        let Block::Paragraph(first_child) = &child_items[0][0] else {
+            panic!("expected first nested item paragraph");
+        };
+        let Block::Paragraph(second_child) = &child_items[1][0] else {
+            panic!("expected second nested item paragraph");
+        };
+
+        assert_eq!(first_child.text, "first child with link and code");
+        assert_eq!(second_child.text, "second child");
     }
 }

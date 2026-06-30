@@ -44,8 +44,8 @@ use std::rc::Rc;
 use gpui::{
     fill, point, rgba, App, Bounds, ClipboardItem, CursorStyle, DispatchPhase, Element, ElementId,
     GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement,
-    LayoutId, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, SharedString,
-    StyledText, TextLayout, Window,
+    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
+    SharedString, StyledText, TextLayout, Window,
 };
 
 /// Selection-highlight tint (matches the editable `TextInput` selection).
@@ -82,6 +82,7 @@ pub struct SelectableText {
     /// index into this).
     text: SharedString,
     inner: StyledText,
+    links: Vec<(Range<usize>, SharedString)>,
 }
 
 impl SelectableText {
@@ -93,6 +94,7 @@ impl SelectableText {
             id: id.into(),
             text: text.clone(),
             inner: StyledText::new(text),
+            links: Vec::new(),
         }
     }
 
@@ -113,12 +115,41 @@ impl SelectableText {
             id: id.into(),
             text: text.clone(),
             inner: StyledText::new(text).with_highlights(highlights),
+            links: Vec::new(),
+        }
+    }
+
+    /// Like [`with_runs`](Self::with_runs), with clickable/copyable link ranges.
+    pub fn with_runs_and_links(
+        id: impl Into<ElementId>,
+        text: impl Into<SharedString>,
+        highlights: Vec<(Range<usize>, HighlightStyle)>,
+        links: Vec<(Range<usize>, SharedString)>,
+    ) -> Self {
+        let text = text.into();
+        SelectableText {
+            id: id.into(),
+            text: text.clone(),
+            inner: StyledText::new(text).with_highlights(highlights),
+            links,
         }
     }
 
     /// Map a mouse position to the nearest byte offset in the source text.
     fn offset_at(layout: &TextLayout, position: Point<Pixels>) -> usize {
         layout.index_for_position(position).unwrap_or_else(|e| e)
+    }
+
+    fn link_at(
+        links: &[(Range<usize>, SharedString)],
+        layout: &TextLayout,
+        position: Point<Pixels>,
+    ) -> Option<SharedString> {
+        let ix = layout.index_for_position(position).ok()?;
+        links
+            .iter()
+            .find(|(range, _)| range.contains(&ix))
+            .map(|(_, url)| url.clone())
     }
 
     /// One highlight quad per visual row covering `range`. Coordinates are
@@ -223,6 +254,7 @@ impl Element for SelectableText {
     ) {
         let layout = self.inner.layout().clone();
         let text = self.text.clone();
+        let links = self.links.clone();
 
         window.with_element_state::<SelectionState, _>(global_id.unwrap(), |state, window| {
             let state = state.unwrap_or_default();
@@ -232,20 +264,41 @@ impl Element for SelectableText {
                 window.paint_quad(quad);
             }
 
-            // I-beam cursor while hovering, like a text region should.
-            window.set_cursor_style(CursorStyle::IBeam, hitbox);
+            let hovering_link = Self::link_at(&links, &layout, window.mouse_position()).is_some();
+            window.set_cursor_style(
+                if hovering_link {
+                    CursorStyle::PointingHand
+                } else {
+                    CursorStyle::IBeam
+                },
+                hitbox,
+            );
 
             // 2a. Press inside ⇒ start a drag, anchoring at the clicked offset.
             window.on_mouse_event({
-                let (anchor, range, dragging, layout, hitbox) = (
+                let (anchor, range, dragging, layout, hitbox, links) = (
                     state.anchor.clone(),
                     state.range.clone(),
                     state.dragging.clone(),
                     layout.clone(),
                     hitbox.clone(),
+                    links.clone(),
                 );
-                move |event: &MouseDownEvent, phase, window: &mut Window, _| {
+                move |event: &MouseDownEvent, phase, window: &mut Window, cx: &mut App| {
                     if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
+                        if event.button == MouseButton::Right {
+                            if let Some(url) =
+                                SelectableText::link_at(&links, &layout, event.position)
+                            {
+                                cx.write_to_clipboard(ClipboardItem::new_string(url.to_string()));
+                                cx.stop_propagation();
+                                window.prevent_default();
+                            }
+                            return;
+                        }
+                        if event.button != MouseButton::Left {
+                            return;
+                        }
                         let ix = SelectableText::offset_at(&layout, event.position);
                         anchor.set(ix);
                         *range.borrow_mut() = ix..ix;
@@ -278,8 +331,13 @@ impl Element for SelectableText {
             //     Copying on release (rather than via a focus-bound Ctrl-C) is
             //     what lets read-only text be "selected to copy" with no focus.
             window.on_mouse_event({
-                let (range, dragging) = (state.range.clone(), state.dragging.clone());
-                move |_: &MouseUpEvent, phase, _window: &mut Window, cx: &mut App| {
+                let (range, dragging, layout, links) = (
+                    state.range.clone(),
+                    state.dragging.clone(),
+                    layout.clone(),
+                    links.clone(),
+                );
+                move |event: &MouseUpEvent, phase, _window: &mut Window, cx: &mut App| {
                     if phase != DispatchPhase::Bubble || !dragging.get() {
                         return;
                     }
@@ -291,6 +349,11 @@ impl Element for SelectableText {
                         #[cfg(target_os = "linux")]
                         cx.write_to_primary(ClipboardItem::new_string(copied.clone()));
                         cx.write_to_clipboard(ClipboardItem::new_string(copied));
+                    } else if event.button == MouseButton::Left {
+                        if let Some(url) = SelectableText::link_at(&links, &layout, event.position)
+                        {
+                            cx.open_url(url.as_ref());
+                        }
                     }
                 }
             });
@@ -324,4 +387,13 @@ pub fn sel_styled(
     highlights: Vec<(Range<usize>, HighlightStyle)>,
 ) -> SelectableText {
     SelectableText::with_runs(id, text, highlights)
+}
+
+pub fn sel_linked(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    highlights: Vec<(Range<usize>, HighlightStyle)>,
+    links: Vec<(Range<usize>, SharedString)>,
+) -> SelectableText {
+    SelectableText::with_runs_and_links(id, text, highlights, links)
 }

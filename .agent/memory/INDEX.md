@@ -2,8 +2,8 @@
 title: Memory index
 status: current
 version: 0.1.0
-last_updated: 2026-06-29
-last_verified: 2026-06-29
+last_updated: 2026-06-30
+last_verified: 2026-06-30
 source_refs: []
 owner: "@rfluid"
 tags: [memory, index]
@@ -31,9 +31,11 @@ tags: [memory, index]
 - [`gpui-inflight-button-spinner`](patterns/gpui-inflight-button-spinner.md) — button "working…" feedback: in-flight flag/map → `cx.notify()` → spawn with a ~400ms timer floor → run → clear → notify; `spinner()` on the active control, dim the rest. `start_refresh` (bool) + `start_integration_op`/`int_button` (per-id map).
 - [`sqlite-dynamic-in-clause`](patterns/sqlite-dynamic-in-clause.md) — multi-value filters take `&[T]` (empty = all) + dynamic `IN (?, …)` via `params_from_iter`; "All = empty collection" unifies UI multi-select / CLI repeatable flag / MCP array. Bind query_map to a local (E0597).
 - [`markdown-diagram-cli-renderers`](patterns/markdown-diagram-cli-renderers.md) — GPUI markdown Mermaid renders in-process; DOT/PlantUML/Vega-Lite render through local SVG CLIs (`dot`, `plantuml`, `vl2svg`) and fall back to source with install hints when missing.
+- [`warren-context-menu-gap`](patterns/warren-context-menu-gap.md) — Warren has direct right-click event handling but no reusable Zed-style `ContextMenu` primitive yet; build that before promising visible right-click menu entries like `Copy Link`.
 
 ## Lessons
 - [`sqlite-sys-pin-stable-rust`](lessons/sqlite-sys-pin-stable-rust.md) — pin `libsqlite3-sys =0.35` / `rusqlite 0.37`; newer sys uses unstable `cfg_select!` and won't build on stable rustc.
 - [`gpui-from-cratesio`](lessons/gpui-from-cratesio.md) — use `gpui = "0.2.2"` from crates.io (self-contained, edition 2024), not a Zed git rev (huge clone + `[patch]` breakage).
 - [`git-text-state-migration-burden`](lessons/git-text-state-migration-burden.md) — durable state is git-text; a data-model change needs migration in BOTH `migrate_*` (working DB, rebuild table) AND `import_text` (read old JSON raw, convert); SQLite can't drop/NOT-NULL a column in place.
 - [`gpui-markdown-mermaid-svg`](lessons/gpui-markdown-mermaid-svg.md) — for MIT-compatible markdown Mermaid previews, generate SVG with a compatible renderer and feed it to GPUI via `Image::from_bytes(ImageFormat::Svg, ...)`; do not copy Zed's GPL `mermaid_render` crate.
+- [`pulldown-tight-list-inline-events`](lessons/pulldown-tight-list-inline-events.md) — `pulldown-cmark` tight list items can emit inline events directly under `Start(Item)` without `Start(Paragraph)`; loose inline parsing must handle links/emphasis/code-like inline structure.

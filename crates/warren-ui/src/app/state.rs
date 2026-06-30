@@ -308,6 +308,8 @@ pub struct AppState {
     /// Markdown blocks currently shown as source instead of rendered preview.
     /// Keys are namespaced by surface (`task:<id>`, `brief:<id>`, ...).
     pub raw_markdown: HashSet<String>,
+    /// Diagram blocks currently shown as source code instead of preview.
+    pub raw_markdown_diagrams: HashSet<String>,
     pub sensors: Vec<SensorBinding>,
     /// Wrapped upstream MCP servers (the proxy gate) for the selected workspace.
     pub mcp_servers: Vec<McpServer>,
@@ -416,6 +418,7 @@ impl AppState {
             workflows: Vec::new(),
             expanded_workflows: HashSet::new(),
             raw_markdown: HashSet::new(),
+            raw_markdown_diagrams: HashSet::new(),
             sensors: Vec::new(),
             mcp_servers: Vec::new(),
             integration_health: Vec::new(),
@@ -694,6 +697,14 @@ impl AppState {
             self.raw_markdown.insert(key);
         } else {
             self.raw_markdown.remove(&key);
+        }
+    }
+
+    pub fn set_markdown_diagram_raw(&mut self, key: String, raw: bool) {
+        if raw {
+            self.raw_markdown_diagrams.insert(key);
+        } else {
+            self.raw_markdown_diagrams.remove(&key);
         }
     }
 
