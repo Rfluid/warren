@@ -25,7 +25,7 @@ uuid = { version = "1", features = ["v4"] }
 # Resolve the user's home robustly (uses $HOME, else the passwd entry) so a
 # process launched without $HOME never shadows the registry with a cwd-relative
 # `./.warren`. See `Registry::default_home`.
-dirs = "5"
+dirs = "6"
 # 5-field cron expression parsing and scheduling.
 cron = "0.12"
 # DateTime conversions for cron evaluation (timestamp ↔ DateTime<Utc>).
