@@ -58,6 +58,7 @@ impl gpui::AssetSource for Assets {
             "icons/play.svg" => icon!("icons/play.svg"),
             "icons/trash.svg" => icon!("icons/trash.svg"),
             "icons/check.svg" => icon!("icons/check.svg"),
+            "icons/copy.svg" => icon!("icons/copy.svg"),
             "icons/x.svg" => icon!("icons/x.svg"),
             "icons/pencil.svg" => icon!("icons/pencil.svg"),
             "icons/chevron-down.svg" => icon!("icons/chevron-down.svg"),

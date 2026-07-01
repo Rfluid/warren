@@ -17,7 +17,7 @@ default = ["desktop"]
 desktop = [
     "dep:gpui",
     "dep:pulldown-cmark",
-    "dep:mermaid-rs-renderer",
+    "dep:merman",
     "dep:semver",
     "dep:ureq",
     "dep:serde",
@@ -40,13 +40,17 @@ gpui = { workspace = true, optional = true }
 # render path uses it; the text dashboard never parses markdown.
 pulldown-cmark = { workspace = true, optional = true }
 # Mermaid fenced code blocks in Feed/task/workflow markdown. Optional and tied
-# to `desktop`; the text fallback continues to print markdown source.
-mermaid-rs-renderer = { workspace = true, optional = true }
+# to `desktop`; the text fallback continues to print markdown source. `merman`
+# is the same renderer Zed uses, so previews match Zed's output.
+merman = { workspace = true, optional = true }
 # Update check (src/updater.rs): compare CARGO_PKG_VERSION against the latest
 # GitHub release and surface an "Update available" chip in the header. Both
 # optional + tied to `desktop` — only the GPUI app renders the chip.
 semver = { workspace = true, optional = true }
 ureq = { workspace = true, optional = true }
+
+
+
 
 # ── Desktop bundle (cargo-packager) ─────────────────────────────────────────
 # Produces native installers that register Warren as a desktop app:

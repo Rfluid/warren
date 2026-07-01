@@ -37,6 +37,23 @@ pub const OUTWARD: u32 = 0xbb9af7;
 /// Text on a filled accent/danger/ok button.
 pub const ON_ACCENT: u32 = 0x16161e;
 
+// ── Diagram (Mermaid/DOT/…) palette ───────────────────────────────────────────
+// Tuned for the GPUI SVG previews so nodes read clearly against the card
+// `SURFACE`, the way GitHub/Zed render Mermaid: a node fill a step lighter than
+// the surface, a soft visible border, and edges brighter than the border so the
+// flow stands out. Distinct from the chrome borders, which are deliberately faint.
+
+/// Monospace family for code blocks and diagram labels (the Zed look). Falls
+/// back to the generic `monospace` when absent — see `mono_font`/`mermaid_theme`.
+pub const MONO_FONT: &str = "FiraCode Nerd Font Mono";
+
+/// Diagram node / actor fill (one step lighter than `PANEL` for contrast).
+pub const DIAGRAM_NODE: u32 = 0x262838;
+/// Diagram node / cluster / actor border (soft lavender-gray, clearly visible).
+pub const DIAGRAM_BORDER: u32 = 0x565a7e;
+/// Diagram edges, arrows, and lifelines (brighter than the border so flow reads).
+pub const DIAGRAM_LINE: u32 = 0x9aa0c0;
+
 /// Claude brand color (agent icon tint).
 pub const CLAUDE: u32 = 0xd97757;
 /// OpenAI icon color.

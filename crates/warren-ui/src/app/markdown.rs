@@ -28,12 +28,13 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, img, px, rgb, svg, FontStyle, FontWeight, HighlightStyle, Hsla, Image, ImageFormat,
-    InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
-    StrikethroughStyle, Styled,
+    div, img, px, rgb, svg, Font, FontFallbacks, FontFeatures, FontStyle, FontWeight,
+    HighlightStyle, Hsla, Image, ImageFormat, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, StrikethroughStyle, Styled,
 };
 use gpui::{AnyElement, App, ClipboardItem, Context, ElementId, Entity, RenderOnce, Window};
-use mermaid_rs_renderer::{render_with_options, RenderOptions, Theme};
+use merman::render::{CssOverridePostprocessor, HeadlessRenderer, SvgPipeline};
+use merman::MermaidConfig;
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 use super::selectable_text::{sel, sel_linked, sel_styled};
@@ -184,8 +185,18 @@ fn collect_blocks(ev: &[Event], i: &mut usize, top: bool) -> Vec<Block> {
                     let (head, rows) = collect_table(ev, i);
                     out.push(Block::Table { aligns, head, rows });
                 }
-                // Unknown container (html block, …): drain and drop so its
-                // `End` doesn't terminate us early.
+                // Inline content with no enclosing `Paragraph` — e.g. a *tight*
+                // list item that begins with `**bold**`/`*em*`/`` `code` ``/a
+                // link. pulldown-cmark omits the `Paragraph` wrapper in tight
+                // lists, so the item's first event is an inline `Start`. Collect
+                // it as a loose paragraph (handles the inline run + stops at the
+                // next block/`End`) instead of mistaking it for a block container
+                // and draining the rest of the document.
+                _ if classify_start(tag).is_some() => {
+                    out.push(Block::Paragraph(collect_inline_loose(ev, i)));
+                }
+                // Genuine unknown container (html block, …): drain and drop so
+                // its `End` doesn't terminate us early.
                 _ => {
                     *i += 1;
                     let _ = collect_blocks(ev, i, false);
@@ -731,6 +742,19 @@ fn render_block(
     }
 }
 
+/// Monospace font for code/diagram text with a `monospace` generic fallback, so
+/// the Zed-style `FiraCode Nerd Font Mono` is used when installed and any system
+/// monospace otherwise (gpui resolves the family, then the fallback stack).
+fn mono_font() -> Font {
+    Font {
+        family: theme::MONO_FONT.into(),
+        features: FontFeatures::default(),
+        fallbacks: Some(FontFallbacks::from_fonts(vec!["monospace".to_string()])),
+        weight: FontWeight::default(),
+        style: FontStyle::Normal,
+    }
+}
+
 fn render_code(
     seed: usize,
     id: &mut usize,
@@ -749,7 +773,7 @@ fn render_code(
         .border_color(rgb(theme::BORDER))
         .text_xs()
         .text_color(rgb(theme::TEXT))
-        .font_family("monospace");
+        .font(mono_font());
 
     {
         let label = info
@@ -865,7 +889,11 @@ where
                     .id(scroll_id)
                     .w_full()
                     .overflow_x_scroll()
-                    .child(img(source).max_w_full())
+                    // Center diagrams narrower than the card. `mx_auto` clamps to
+                    // 0 when the image is wider than the viewport, so the left
+                    // edge stays reachable by the horizontal scroll (never clips
+                    // wide diagram titles).
+                    .child(img(source).max_w_full().mx_auto())
                     .into_any_element()
             };
             let copy = (!showing_code)
@@ -929,20 +957,294 @@ fn diagram_cache() -> &'static Mutex<HashMap<DiagramCacheKey, DiagramCacheValue>
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// Render Mermaid the way Zed does: through the `merman` crate (a headless 1:1
+/// re-implementation of Mermaid). Earlier Warren used `mermaid-rs`, whose state
+/// and flowchart layout overlapped edge labels with nodes; `merman` carries
+/// Mermaid's real layout engine, so diagrams match what Zed/Mermaid produce.
+///
+/// We follow Zed's render setup: a vendored text measurer (deterministic sizing
+/// without depending on system fonts) and merman's `resvg_safe` SVG pipeline,
+/// which rewrites the constructs GPUI's usvg/resvg rasterizer can't handle
+/// (HTML `<foreignObject>` labels, unsupported CSS, invalid attributes). The
+/// `strip_existing_important` postprocessor drops merman's `!important`
+/// declarations so the themed CSS we inject afterwards wins consistently.
+///
+/// merman's `themeVariables` only partially reach some diagram types (state
+/// diagrams in particular still emit Mermaid's light `base` colors), and the
+/// SVG root carries a hard `background-color:white`. So, exactly like Zed, we
+/// don't trust the renderer's theming: we strip the root background and inject
+/// our own `<style>` with `!important` rules for fonts, text, fills, and
+/// backgrounds ([`inject_theme_css`]).
 fn render_mermaid_svg(code: &str) -> anyhow::Result<String> {
-    render_with_options(
-        code,
-        RenderOptions {
-            theme: mermaid_theme(),
-            ..RenderOptions::default()
-        },
+    use std::sync::atomic::{AtomicU64, Ordering};
+    // Unique element-id prefix per render so multiple diagrams on one page don't
+    // collide on SVG ids (merman namespaces ids by this).
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let diagram_id = format!("warren-mermaid-{}", COUNTER.fetch_add(1, Ordering::Relaxed));
+
+    let renderer = HeadlessRenderer::new()
+        .with_site_config(merman_config())
+        .with_vendored_text_measurer()
+        .with_diagram_id(&diagram_id);
+    let pipeline = SvgPipeline::resvg_safe()
+        .with_postprocessor(CssOverridePostprocessor::strip_existing_important());
+
+    let svg = renderer
+        .render_svg_with_pipeline_sync(code, &pipeline)
+        .map_err(|err| anyhow::anyhow!("merman render failed: {err}"))?
+        .ok_or_else(|| anyhow::anyhow!("merman returned no SVG for the given input"))?;
+
+    // Zed gives each graph node a distinct accent color (its GPL postprocess
+    // cycles `zed-accent-N` classes over player colors); merman alone fills every
+    // node flat. For flowcharts and state diagrams we do the same with our own
+    // palette so the graph reads at a glance, matching how Warren rendered before
+    // the merman switch.
+    let accented = is_accent_graph(code);
+    let svg = strip_svg_background(&svg);
+    let svg = if accented {
+        tag_node_accents(&svg)
+    } else {
+        svg
+    };
+    Ok(inject_theme_css(&svg, accented))
+}
+
+/// Node accents apply to the graph diagram types whose nodes read as distinct
+/// boxes (flowchart + state). Other diagrams (sequence, pie, gantt, …) keep the
+/// flat themed fill.
+fn is_accent_graph(code: &str) -> bool {
+    let first = code
+        .trim_start()
+        .split(|c: char| c.is_whitespace())
+        .next()
+        .unwrap_or("");
+    matches!(
+        first.to_ascii_lowercase().as_str(),
+        "flowchart" | "graph" | "statediagram" | "statediagram-v2"
+    )
+}
+
+/// Accent hues cycled across nodes (Tokyo-Night palette). The node fill is this
+/// hue blended over `DIAGRAM_NODE` so the box reads as distinctly colored (like
+/// Zed's player-color accents); the border is the full-strength hue.
+const NODE_ACCENTS: &[u32] = &[
+    theme::ACCENT,  // blue
+    theme::GATE,    // amber
+    theme::OK,      // green
+    theme::DANGER,  // pink
+    theme::OUTWARD, // purple
+    0x7dcfff,       // teal
+];
+
+/// Fraction of the accent hue mixed into the node fill (rest is `DIAGRAM_NODE`).
+/// Enough to color the box without washing out the light label text.
+const ACCENT_FILL_MIX: f32 = 0.28;
+
+/// Blend `fg` over `bg` by `t` (0 = all `bg`, 1 = all `fg`), per RGB channel.
+fn blend(fg: u32, bg: u32, t: f32) -> u32 {
+    let ch = |shift: u32| {
+        let f = ((fg >> shift) & 0xff) as f32;
+        let b = ((bg >> shift) & 0xff) as f32;
+        (b + (f - b) * t).round().clamp(0.0, 255.0) as u32
+    };
+    (ch(16) << 16) | (ch(8) << 8) | ch(0)
+}
+
+/// Add a `warren-accent-N` class to each real node group, cycling through the
+/// palette in document order. merman emits node groups as `<g class="node …">`;
+/// its foreignObject fallback groups start with a `data-merman-foreignobject`
+/// attribute instead, so matching `<g class="node ` hits only real nodes.
+/// Start/end markers and fork/join bars are skipped so they keep the theme fill
+/// (Zed leaves them uncolored too). [`node_accent_css`] styles the classes.
+fn tag_node_accents(svg: &str) -> String {
+    const MARK: &str = "<g class=\"node ";
+    let mut out = String::with_capacity(svg.len() + 64);
+    let mut rest = svg;
+    let mut idx = 0usize;
+    while let Some(pos) = rest.find(MARK) {
+        let insert_at = pos + MARK.len();
+        let tag_end = rest[pos..].find('>').map(|e| pos + e).unwrap_or(rest.len());
+        let tag = &rest[pos..tag_end];
+        // Markers (`[*]` start/end) and fork/join bars carry these tokens and are
+        // left to the theme, matching Zed.
+        let is_marker = ["root_start", "root_end", "fork", "state-start", "state-end"]
+            .iter()
+            .any(|m| tag.contains(m));
+        out.push_str(&rest[..insert_at]);
+        if !is_marker {
+            out.push_str("warren-accent-");
+            out.push_str(&(idx % NODE_ACCENTS.len()).to_string());
+            out.push(' ');
+            idx += 1;
+        }
+        rest = &rest[insert_at..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Per-accent CSS, one rule per node group. usvg/resvg's cascade is
+/// non-conformant — a generic `.node rect` rule beats `g.warren-accent-N rect`
+/// regardless of specificity or source order — so [`mermaid_theme_css`] omits
+/// its generic node-fill rule for accented graphs and lets these accent rules be
+/// the only thing that fills node shapes. Each selector matches on its own (verified),
+/// so with no competing `.node` rule the accent applies cleanly.
+fn node_accent_css() -> String {
+    let mut css = String::new();
+    for (i, hue) in NODE_ACCENTS.iter().enumerate() {
+        let fill = hex(blend(*hue, theme::DIAGRAM_NODE, ACCENT_FILL_MIX));
+        let stroke = hex(*hue);
+        css.push_str(&format!(
+            ".warren-accent-{i} rect, .warren-accent-{i} polygon, \
+             .warren-accent-{i} path, .warren-accent-{i} circle {{ \
+             fill: {fill} !important; stroke: {stroke} !important; }}"
+        ));
+    }
+    css
+}
+
+/// Drop the `background-color:<...>` declaration merman bakes into the root
+/// `<svg>` `style` attribute (Mermaid's `base` theme hardcodes white). Without
+/// this the diagram paints a white rectangle over Warren's card; removing it
+/// lets the transparent SVG show the card through, matching Zed.
+fn strip_svg_background(svg: &str) -> String {
+    let Some(tag_end) = svg.find('>') else {
+        return svg.to_string();
+    };
+    let (open_tag, rest) = svg.split_at(tag_end);
+    let Some(bg) = open_tag.find("background-color:") else {
+        return svg.to_string();
+    };
+    // The declaration runs to the next `;` or the closing quote of the attr.
+    let after = &open_tag[bg..];
+    let decl_len = after
+        .find([';', '"'])
+        .map(|i| {
+            if after.as_bytes()[i] == b';' {
+                i + 1
+            } else {
+                i
+            }
+        })
+        .unwrap_or(after.len());
+    let mut out = String::with_capacity(svg.len());
+    out.push_str(&open_tag[..bg]);
+    out.push_str(&open_tag[bg + decl_len..]);
+    out.push_str(rest);
+    out
+}
+
+/// Inject a themed `<style>` block right after the opening `<svg>` tag. Every
+/// rule is `!important`; since [`CssOverridePostprocessor::strip_existing_important`]
+/// already dropped merman's own `!important`, ours always win regardless of
+/// source order. Mirrors the selector set Zed drives in its (GPL) mermaid
+/// adapter, themed to Warren's dark diagram palette. The Mermaid class names are
+/// functional identifiers, not copied code.
+fn inject_theme_css(svg: &str, accented: bool) -> String {
+    let Some(tag_end) = svg.find('>') else {
+        return svg.to_string();
+    };
+    let mut css = mermaid_theme_css(accented);
+    if accented {
+        css.push_str(&node_accent_css());
+    }
+    let mut out = String::with_capacity(svg.len() + css.len() + 16);
+    out.push_str(&svg[..=tag_end]);
+    out.push_str("<style>");
+    out.push_str(&css);
+    out.push_str("</style>");
+    out.push_str(&svg[tag_end + 1..]);
+    out
+}
+
+/// The `!important` CSS injected into every Mermaid SVG. Colors come from
+/// Warren's `theme` module; `transparent` fills let the card show through the
+/// way Zed renders Mermaid (no inner rectangles).
+///
+/// When `accented`, the generic node-shape fill rule is omitted: for flowchart /
+/// state diagrams [`node_accent_css`] fills each node per-accent, and a generic
+/// `.node rect` rule here would (thanks to usvg's non-conformant cascade) beat
+/// the accent rules. Non-accented diagrams (sequence, class, ER, …) keep it so
+/// their nodes still get the flat themed fill.
+fn mermaid_theme_css(accented: bool) -> String {
+    let text = hex(theme::TEXT);
+    let primary = hex(theme::DIAGRAM_NODE);
+    let border = hex(theme::DIAGRAM_BORDER);
+    let line = hex(theme::DIAGRAM_LINE);
+    let panel = hex(theme::PANEL);
+    let surface = hex(theme::SURFACE);
+    let note_bg = hex(theme::SURFACE);
+    let note_border = hex(theme::GATE);
+    let font = format!("{}, monospace", theme::MONO_FONT);
+    // Card shows through anywhere Mermaid's base theme would paint white.
+    let bg = "transparent";
+
+    // Flat node fill for non-accented diagrams only (see doc comment).
+    let node_fill = if accented {
+        String::new()
+    } else {
+        format!(
+            ".node rect, .node path, .node polygon, .node circle, .label-container path, \
+             .entityBox {{ fill: {primary} !important; stroke: {border} !important; }}"
+        )
+    };
+
+    format!(
+        "\
+text, tspan, .nodeLabel, .edgeLabel, .label, .cluster-label {{ font-family: {font} !important; fill: {text} !important; color: {text} !important; }}\
+{node_fill}\
+.cluster rect, .statediagram-cluster rect {{ fill: {panel} !important; stroke: {border} !important; }}\
+.statediagram-cluster.statediagram-cluster .inner {{ fill: {bg} !important; }}\
+.statediagram-cluster.statediagram-cluster-alt .inner {{ fill: {panel} !important; }}\
+g.stateGroup rect {{ fill: {primary} !important; stroke: {border} !important; }}\
+g.stateGroup text, g.stateGroup .state-title, .stateLabel text, .statediagramTitleText {{ fill: {text} !important; }}\
+.stateGroup .composit {{ fill: {bg} !important; }}\
+.stateLabel .box {{ fill: {primary} !important; stroke: none !important; }}\
+.node circle.state-start, .node .fork-join {{ fill: {line} !important; stroke: {line} !important; }}\
+.node circle.state-end {{ fill: {border} !important; stroke: {bg} !important; }}\
+.end-state-inner {{ fill: {bg} !important; }}\
+.transition, .edgePaths path, .relationshipLine, .relation {{ stroke: {line} !important; fill: none !important; }}\
+.marker, #statediagram-barbEnd, #arrowhead path, #crosshead path {{ fill: {line} !important; stroke: {line} !important; }}\
+.edgeLabel rect, .edgeLabel .label rect, .labelBkg {{ fill: {surface} !important; background-color: {surface} !important; opacity: 1 !important; }}\
+.edgeLabel, .edgeLabel p, .edgeLabel .label text, .statediagram .edgeLabel {{ fill: {text} !important; color: {text} !important; background-color: {surface} !important; }}\
+.note, .state-note, .statediagram-note rect {{ fill: {note_bg} !important; stroke: {note_border} !important; }}\
+.noteText, .noteText > tspan, .state-note text, .statediagram-note text {{ fill: {text} !important; }}\
+.actor {{ fill: {primary} !important; stroke: {border} !important; }}\
+.actor-line {{ stroke: {border} !important; }}\
+text.actor > tspan, .labelText, .labelText > tspan, .messageText, .loopText, .loopText > tspan {{ fill: {text} !important; }}\
+.messageLine0, .messageLine1 {{ stroke: {text} !important; }}\
+.activation0, .activation1, .activation2 {{ fill: {panel} !important; stroke: {border} !important; }}\
+.pieTitleText, .slice, .legend text {{ fill: {text} !important; }}\
+.pieOuterCircle, .pieCircle {{ stroke: {border} !important; }}\
+"
     )
 }
 
 fn render_dot_svg(code: &str) -> anyhow::Result<String> {
+    let node_fill = hex(theme::DIAGRAM_NODE);
+    let node_border = hex(theme::DIAGRAM_BORDER);
+    let text = hex(theme::TEXT);
+    let line = hex(theme::DIAGRAM_LINE);
+    // Graphviz *default* graph/node/edge attributes (`-G`/`-N`/`-E`), themed dark
+    // to match the Mermaid diagrams. These are defaults, so any color the DOT
+    // source sets explicitly still wins — same "theme what isn't authored" rule
+    // as the Mermaid path. `bgcolor=transparent` lets the card show through.
+    let args = [
+        "-Tsvg".to_string(),
+        "-Gbgcolor=transparent".to_string(),
+        format!("-Gfontcolor={text}"),
+        format!("-Gcolor={line}"),
+        "-Nstyle=filled".to_string(),
+        format!("-Nfillcolor={node_fill}"),
+        format!("-Ncolor={node_border}"),
+        format!("-Nfontcolor={text}"),
+        format!("-Ecolor={line}"),
+        format!("-Efontcolor={text}"),
+    ];
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
     render_command_svg(
         "dot",
-        &["-Tsvg"],
+        &args,
         code,
         "install Graphviz, e.g. `sudo apt install graphviz`",
     )
@@ -1004,32 +1306,103 @@ fn render_command_svg(
     Ok(String::from_utf8(output.stdout)?)
 }
 
-fn mermaid_theme() -> Theme {
-    let mut t = Theme::modern();
-    t.background = hex(theme::PANEL);
-    t.primary_color = hex(theme::SURFACE);
-    t.primary_text_color = hex(theme::TEXT);
-    t.primary_border_color = hex(theme::BORDER);
-    t.line_color = hex(theme::BORDER);
-    t.secondary_color = hex(theme::PANEL_HOVER);
-    t.tertiary_color = hex(theme::PANEL_HOVER);
-    t.edge_label_background = hex(theme::PANEL);
-    t.cluster_background = hex(theme::PANEL);
-    t.cluster_border = hex(theme::BORDER);
-    t.sequence_actor_fill = hex(theme::PANEL_HOVER);
-    t.sequence_actor_border = hex(theme::BORDER);
-    t.sequence_actor_line = hex(theme::MUTED);
-    t.sequence_note_fill = hex(theme::SURFACE);
-    t.sequence_note_border = hex(theme::GATE);
-    t.sequence_activation_fill = hex(theme::PANEL);
-    t.sequence_activation_border = hex(theme::BORDER);
-    t.text_color = hex(theme::TEXT);
-    t.pie_title_text_color = hex(theme::TEXT);
-    t.pie_section_text_color = hex(theme::TEXT);
-    t.pie_legend_text_color = hex(theme::TEXT);
-    t.pie_stroke_color = hex(theme::BORDER);
-    t.pie_outer_stroke_color = hex(theme::BORDER);
-    t
+/// Build merman's site config from Warren's dark diagram palette, mirroring
+/// Zed's `to_merman_config` (Mermaid's `base` theme driven entirely by
+/// `themeVariables`). Keeping the same keys Zed sets means our diagrams match
+/// Zed's, themed to Warren's colors. `htmlLabels: false` forces native SVG
+/// `<text>` labels (soft-wrapped via `<tspan>`) instead of `<foreignObject>`,
+/// which resvg can't rasterize; the flowchart `padding` matches Zed's 16px.
+fn merman_config() -> MermaidConfig {
+    let text = hex(theme::TEXT);
+    let primary = hex(theme::DIAGRAM_NODE);
+    let primary_border = hex(theme::DIAGRAM_BORDER);
+    let line = hex(theme::DIAGRAM_LINE);
+    let panel = hex(theme::PANEL);
+    let surface = hex(theme::SURFACE);
+    // Monospace labels (Zed look); the vendored measurer falls back to a generic
+    // metric, and resvg picks `FiraCode Nerd Font Mono` when present.
+    let font = format!("{}, monospace", theme::MONO_FONT);
+
+    let mut theme_vars = serde_json::json!({
+        "primaryColor": primary,
+        "primaryTextColor": text,
+        "primaryBorderColor": primary_border,
+        "lineColor": line,
+        "secondaryColor": panel,
+        "secondaryTextColor": text,
+        "tertiaryColor": panel,
+        "tertiaryTextColor": text,
+        // No background fill — the SVG is transparent so the diagram card shows
+        // through, the way Zed renders Mermaid (no inner rectangle).
+        "background": "transparent",
+        "mainBkg": primary,
+        "nodeBorder": primary_border,
+        "nodeTextColor": text,
+        "clusterBkg": panel,
+        "clusterBorder": primary_border,
+        "titleColor": text,
+        // SURFACE chip behind edge labels so lines don't bleed through the text.
+        "edgeLabelBackground": surface,
+        "textColor": text,
+        "fontFamily": font,
+        "noteBkgColor": surface,
+        "noteBorderColor": hex(theme::GATE),
+        "noteTextColor": text,
+        "actorBkg": primary,
+        "actorBorder": primary_border,
+        "actorTextColor": text,
+        "labelTextColor": text,
+        "labelColor": text,
+        "loopTextColor": text,
+        "signalColor": text,
+        "signalTextColor": text,
+        "activationBkgColor": panel,
+        "activationBorderColor": primary_border,
+        "classText": text,
+        "pieTitleTextColor": text,
+        // Dark slice labels for contrast on the bright pie fills.
+        "pieSectionTextColor": hex(theme::ON_ACCENT),
+        "pieLegendTextColor": text,
+        "pieStrokeColor": surface,
+        "pieOuterStrokeColor": primary_border,
+    });
+
+    // Vivid, distinct pie/scale colors (read far better than the grays a
+    // monochrome theme derives). Mermaid keys these as `pie1..pie12`.
+    const PALETTE: &[u32] = &[
+        theme::ACCENT,
+        theme::OK,
+        theme::OUTWARD,
+        theme::GATE,
+        theme::DANGER,
+        0x7dcfff,
+        0x73daca,
+        0xff9e64,
+        0x9d7cd8,
+        0xb4f9f8,
+        0x7aa2f7,
+        0xbb9af7,
+    ];
+    if let Some(map) = theme_vars.as_object_mut() {
+        for (i, color) in PALETTE.iter().enumerate() {
+            map.insert(format!("pie{}", i + 1), hex(*color).into());
+        }
+    }
+
+    MermaidConfig::from_value(serde_json::json!({
+        "theme": "base",
+        "darkMode": true,
+        "fontFamily": font,
+        // resvg can't rasterize HTML `<foreignObject>` labels, and the fallback
+        // loses soft wrapping, so emit native SVG text. Nodes read the top-level
+        // key; edges read `flowchart`.
+        "htmlLabels": false,
+        "flowchart": {
+            "htmlLabels": false,
+            "padding": 16,
+        },
+        "themeVariables": theme_vars,
+    }))
 }
 
 fn diagram_key(kind: DiagramKind, code: &str) -> String {
@@ -1100,10 +1473,12 @@ impl RenderOnce for CodeCopyButton {
             .size(px(20.))
             .rounded_md()
             .cursor_pointer()
-            .bg(rgb(theme::SURFACE))
+            // Match the Preview/Code toggle pill: `PANEL_HOVER` bg stands out from
+            // the `SURFACE` card (a `SURFACE` bg here read as an empty checkbox).
+            .bg(rgb(theme::PANEL_HOVER))
             .border_1()
             .border_color(rgb(theme::BORDER))
-            .hover(|s| s.bg(rgb(theme::PANEL_HOVER)))
+            .hover(|s| s.border_color(rgb(theme::MUTED)))
             .child(
                 svg()
                     .path(icon)
@@ -1315,6 +1690,60 @@ mod tests {
         }));
     }
 
+    /// Regression: a *tight* list item whose first inline is `**bold**` (no
+    /// `Paragraph` wrapper from pulldown-cmark) must not be mistaken for an
+    /// unknown block container — doing so dropped the item's text and drained
+    /// every block after it (KAN-872 task detail rendered as a lone bullet).
+    fn block_texts(blocks: &[Block]) -> Vec<String> {
+        let mut out = Vec::new();
+        for b in blocks {
+            match b {
+                Block::Heading { inline, .. } | Block::Paragraph(inline) => {
+                    out.push(inline.text.clone())
+                }
+                Block::Quote(bs) => out.extend(block_texts(bs)),
+                Block::List { items, .. } => {
+                    for item in items {
+                        out.extend(block_texts(item));
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn tight_list_item_starting_with_bold_keeps_text_and_following_blocks() {
+        let src = "# Codebase audit\n\
+                   - **AccountConfig (Pydantic)** accounts/types.py:349; more text.\n  \
+                   - `enable_notifications: bool` already daily.\n\
+                   - **Sale hook** signals.py:623 second item.\n\n\
+                   # Acceptance criteria\n\nfinal paragraph survives.";
+        let blocks = parse(src);
+        let texts = block_texts(&blocks).join("\n");
+
+        // Lead bold text of the first item is preserved (was dropped by the bug).
+        assert!(
+            texts.contains("AccountConfig (Pydantic) accounts/types.py:349; more text."),
+            "missing first item lead text; got:\n{texts}"
+        );
+        assert!(
+            texts.contains("enable_notifications: bool"),
+            "missing nested child"
+        );
+        assert!(texts.contains("Sale hook"), "missing second item");
+        // Everything after the list must still render (was drained by the bug).
+        assert!(
+            texts.contains("Acceptance criteria"),
+            "heading after list dropped"
+        );
+        assert!(
+            texts.contains("final paragraph survives."),
+            "trailing block dropped"
+        );
+    }
+
     #[test]
     fn keeps_nested_list_text_after_inline_code_and_link() {
         let blocks = parse(
@@ -1339,5 +1768,86 @@ mod tests {
 
         assert_eq!(first_child.text, "first child with link and code");
         assert_eq!(second_child.text, "second child");
+    }
+
+    /// The state diagram that rendered badly under the old `mermaid-rs` engine
+    /// (overlapping edge labels) must render through `merman` to valid SVG, with
+    /// native `<text>` labels (no `<foreignObject>`, which resvg can't rasterize)
+    /// and our themed text color applied.
+    #[test]
+    fn renders_state_diagram_to_svg() {
+        let svg = render_mermaid_svg(
+            "stateDiagram-v2\n    \
+             [*] --> Unread\n    \
+             Unread --> Read: mark_read\n    \
+             Read --> Unread: mark_unread\n    \
+             Read --> Removed: delete\n    \
+             Removed --> [*]",
+        )
+        .expect("state diagram should render");
+
+        assert!(svg.contains("<svg"), "expected an SVG document, got: {svg}");
+        assert!(
+            !svg.contains("<foreignObject"),
+            "labels must be native SVG text, not foreignObject: {svg}"
+        );
+        // The three transition labels survive as text content.
+        for label in ["mark_read", "mark_unread", "delete"] {
+            assert!(svg.contains(label), "missing transition label {label}");
+        }
+        // No white background rectangle — the card must show through.
+        assert!(
+            !svg.contains("background-color:white"),
+            "root <svg> still paints a white background: {svg}"
+        );
+        // Our themed light text color is injected as `!important`.
+        assert!(
+            svg.contains(&format!("fill: {} !important", hex(theme::TEXT))),
+            "themed text color not injected"
+        );
+        // Real state nodes get cycled per-node accent classes (Zed-style), and
+        // the accent CSS is injected. The generic `.node` fill rule that would
+        // beat the accents under usvg's cascade must be absent for graphs.
+        assert!(
+            svg.contains("warren-accent-0") && svg.contains("warren-accent-1"),
+            "state nodes not tagged with accent classes"
+        );
+        assert!(
+            svg.contains(".warren-accent-0 rect"),
+            "accent CSS not injected"
+        );
+        assert!(
+            !svg.contains(".node rect, .node path"),
+            "generic node-fill rule present for an accented graph; it beats accents in usvg"
+        );
+    }
+
+    #[test]
+    fn sequence_diagram_is_not_accented() {
+        // Sequence isn't a node-graph: it keeps the flat themed node fill and
+        // gets no accent classes.
+        let svg = render_mermaid_svg("sequenceDiagram\n    Alice->>Bob: Hi\n    Bob-->>Alice: Yo")
+            .expect("sequence should render");
+        assert!(
+            !svg.contains("warren-accent-"),
+            "sequence must not be accented"
+        );
+        assert!(
+            svg.contains(".node rect, .node path"),
+            "non-accented diagram lost its base node fill"
+        );
+    }
+
+    #[test]
+    fn strip_svg_background_removes_only_the_bg_declaration() {
+        let svg =
+            r#"<svg id="x" style="max-width:106px;background-color:white" class="s"><g/></svg>"#;
+        let out = strip_svg_background(svg);
+        assert!(!out.contains("background-color"), "bg not stripped: {out}");
+        assert!(
+            out.contains("max-width:106px"),
+            "clobbered other style: {out}"
+        );
+        assert!(out.contains(r#"class="s""#), "clobbered later attrs: {out}");
     }
 }
