@@ -76,9 +76,10 @@ ci: fmt-check lint test
 doc:
     cargo doc -p warren-core --no-deps --open
 
-# Run every CI check locally and auto-fix formatting before opening a PR.
-pre-pr:
-    bash scripts/pre-pr.sh
+# Run every CI check locally before opening a PR (check-only, mirrors CI).
+# Pass --fix to auto-apply fmt + clippy fixes: `just pre-pr --fix`.
+pre-pr *args:
+    bash scripts/pre-pr.sh {{args}}
 
 # ── Install / release ──────────────────────────────────────────────────
 

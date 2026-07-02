@@ -1,10 +1,20 @@
 #!/usr/bin/env bash
-# pre-pr.sh — fix + check everything locally before pushing a PR.
+# pre-pr.sh — check (and optionally fix) everything locally before pushing a PR.
 # Mirrors: quality-and-security.yml, secret_scanning.yml (gitleaks).
 # CodeQL (GitHub-only) and SBOM (artifact-only) are intentionally skipped.
 #
+# Usage: pre-pr.sh [--fix]
+#   (default)   check only — clippy runs plain, exactly like CI (-D warnings
+#               fails the gate on any lint, auto-fixable or not).
+#   --fix       auto-apply what tooling can: cargo fmt --all + clippy --fix,
+#               then re-verify clippy plain so an unfixable lint still fails.
+#
+# Why the re-verify: `cargo clippy --fix` downgrades unfixable lints to
+# warnings and exits 0, so on its own it can silently pass a CI failure.
+#
 # Actions vs checks:
-#   rustfmt     → AUTO-FIXES with cargo fmt --all
+#   rustfmt     → AUTO-FIXES with cargo fmt --all (always; never masks failure)
+#   clippy      → --fix only with --fix flag, then always a plain verify pass
 #   everything else → check only
 #
 # Dependency graph (matches CI jobs):
@@ -13,6 +23,19 @@
 #   Wave 3:            build_release <- needs cargo_audit
 #   gitleaks runs freely and never blocks other waves.
 set -uo pipefail
+
+FIX=false
+for arg in "$@"; do
+    case "$arg" in
+        --fix) FIX=true ;;
+        -h|--help)
+            grep '^# ' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+            exit 0 ;;
+        *)
+            echo "pre-pr.sh: unknown argument '$arg' (accepts: --fix)" >&2
+            exit 2 ;;
+    esac
+done
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
@@ -30,7 +53,7 @@ banner() { echo -e "\n${CYAN}${BOLD}── $* ──${RESET}"; }
 has_tool() { command -v "$1" &>/dev/null; }
 
 declare -A HINTS
-HINTS[rustfmt]="cargo fmt --all was run automatically — review and stage any resulting changes"
+HINTS[rustfmt]="formatting differs from rustfmt — run 'just pre-pr --fix' (or 'cargo fmt --all') and stage the result"
 HINTS[clippy]="fix the reported lint failures; run: cargo clippy --workspace --all-targets --locked -- -D warnings"
 HINTS[test]="fix the failing tests; run: cargo test --workspace --locked"
 HINTS[cargo_audit]="upgrade the vulnerable dependency or ignore an accepted advisory explicitly"
@@ -118,16 +141,29 @@ gate_ok() {
 
 banner "Wave 1 — parallel: rustfmt | clippy | test | gitleaks"
 
-launch rustfmt bash -c '
-    cargo fmt --all
-    if ! git diff --quiet --exit-code -- . ":(exclude)Cargo.lock"; then
-        echo "Formatting updated tracked files."
-    else
-        echo "all files already properly formatted"
-    fi
-'
+if $FIX; then
+    launch rustfmt bash -c '
+        cargo fmt --all
+        if ! git diff --quiet --exit-code -- . ":(exclude)Cargo.lock"; then
+            echo "Formatting updated tracked files."
+        else
+            echo "all files already properly formatted"
+        fi
+    '
+else
+    launch rustfmt cargo fmt --all -- --check
+fi
 
-launch clippy cargo clippy --fix --allow-dirty --workspace --all-targets --locked -- -D warnings
+if $FIX; then
+    # Auto-fix what clippy can, then verify plain: `--fix` exits 0 on unfixable
+    # lints (downgraded to warnings), so the second pass is what actually gates.
+    launch clippy bash -c '
+        cargo clippy --fix --allow-dirty --workspace --all-targets --locked -- -D warnings || exit
+        cargo clippy --workspace --all-targets --locked -- -D warnings
+    '
+else
+    launch clippy cargo clippy --workspace --all-targets --locked -- -D warnings
+fi
 launch test cargo test --workspace --locked
 launch selectable_text ./scripts/check-selectable-text.sh
 
