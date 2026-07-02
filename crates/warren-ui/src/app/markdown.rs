@@ -862,6 +862,7 @@ fn render_fenced_code(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_svg_diagram<F>(
     seed: usize,
     id: &mut usize,
