@@ -790,7 +790,10 @@ fn render_code(
                 .text_color(rgb(theme::MUTED))
                 .font_family("sans-serif")
                 .child(label)
-                .children(note.map(|n| div().child(n)))
+                .children(note.map(|n| {
+                    let note_id = next_id(seed, id);
+                    div().child(sel(note_id, n))
+                }))
                 .child(div().flex_1())
                 .child(copy),
         );
