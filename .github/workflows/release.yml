@@ -207,6 +207,14 @@ jobs:
             - name: Install Rust toolchain
               uses: dtolnay/rust-toolchain@1.94.0
 
+            # warren-ui (GPUI) links libxcb / libxkbcommon / libxkbcommon-x11,
+            # whose -dev packages the ubuntu-latest runner lacks.
+            - name: Install GPUI system dependencies (linux)
+              if: matrix.runner == 'ubuntu-latest'
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+
             - name: Cache cargo artifacts
               uses: Swatinem/rust-cache@v2
               with:
