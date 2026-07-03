@@ -1,14 +1,16 @@
 ---
 title: Conventions
 status: current
-version: 0.1.0
-last_updated: 2026-06-18
-last_verified: 2026-06-18
+version: 0.1.1
+last_updated: 2026-07-03
+last_verified: 2026-07-03
 source_refs:
   - path: Cargo.toml
   - path: docs/product/user-flows.md
   - path: docs/engineering/mcp-proxy.md
   - path: docs/engineering/doctor.md
+  - path: crates/warren-ui/src/app.rs
+  - path: crates/warren-core/src/engine.rs
 owner: "@rfluid"
 tags: [context, conventions]
 ---
@@ -22,6 +24,18 @@ tags: [context, conventions]
 - Crate naming: `warren-*`. Binaries: `warren` (cli), `warren-mcp` (agent MCP
   server), `warren-ui`.
 - `rustfmt` defaults; `clippy` clean before commit.
+- **No giant files.** Target ~600 lines per `.rs` file; a file over ~1000 lines
+  is a bug to fix, not a fact to accept. When a module outgrows that, split it
+  into a directory (`foo.rs` root + `foo/*.rs` submodules, 2018-style — no
+  `mod.rs`), grouped by cohesive concern (one type/impl group, one pane, one
+  command group — not alphabetically or by line count). The root re-exports so
+  every external call site keeps its existing path; only widen visibility
+  (`pub(crate)`/`pub(super)`) as far as a move actually requires.
+- **Tests live beside, not inside, the logic file.** `#[cfg(test)] mod tests;`
+  in the module root pointing at a sibling `tests.rs` (or
+  `#[path = "<mod>_tests.rs"]` for small flat modules) — never an inline
+  `mod tests { ... }` block padding out the file you're trying to read. See
+  [`small-focused-modules`](../memory/patterns/small-focused-modules.md).
 
 ## Architecture invariants (do not violate)
 

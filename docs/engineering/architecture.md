@@ -1,17 +1,18 @@
 ---
 title: Warren — architecture
 status: current
-version: 0.1.0
-last_updated: 2026-06-24
-last_verified: 2026-06-24
+version: 0.1.1
+last_updated: 2026-07-03
+last_verified: 2026-07-03
 source_refs:
-  - path: Cargo.toml
-  - path: crates/warren-types/src/lib.rs
-  - path: crates/warren-core/src/lib.rs
-  - path: crates/warren-mcp/src/main.rs
-  - path: docs/engineering/mcp-proxy.md
-  - path: docs/engineering/doctor.md
-  - path: docs/product/user-flows.md
+    - path: Cargo.toml
+    - path: crates/warren-types/src/lib.rs
+    - path: crates/warren-core/src/lib.rs
+    - path: crates/warren-mcp/src/main.rs
+    - path: docs/engineering/mcp-proxy.md
+    - path: docs/engineering/doctor.md
+    - path: docs/product/user-flows.md
+    - path: .agent/context/conventions.md
 owner: "@rfluid"
 tags: [docs, architecture]
 ---
@@ -26,7 +27,7 @@ mistake; keeping them split is what makes the safety guarantees hold.
 1. **Sensors** — observe comms (WhatsApp / Discord / Jira). **Pull-only. Never act.**
 2. **Actuators** — perform side effects (git commit, send message, restart compose).
    **Every call is gated by the approval queue.**
-3. **Brain** — Claude agents that read sensor output and *propose* actuator calls.
+3. **Brain** — Claude agents that read sensor output and _propose_ actuator calls.
 
 Because sensors hold no act capability, a hallucinating or compromised brain
 still cannot send anything that hasn't passed the human gate.
@@ -76,23 +77,23 @@ deprecates the old `SensorKind` enum + in-process `Sensor` trait. Full design:
   warren-mcp        ──── local API ────  warren-core   (the agent's surface)
 ```
 
-The **agent** reaches warren — and *only* warren — through `warren-mcp`, a
+The **agent** reaches warren — and _only_ warren — through `warren-mcp`, a
 per-workspace MCP server (stdio JSON-RPC) wired by each workspace's `.mcp.json`. It
-exposes warren's own tools (reads + task/schedule management + actuator *propose*) and,
+exposes warren's own tools (reads + task/schedule management + actuator _propose_) and,
 in `proxy <server>` mode, fronts each upstream comms MCP. It deliberately has **no
 approve/reject**: an agent that could approve its own outward send would collapse the
-gate. So the brain proposes (or calls a wrapped tool, which *becomes* a proposal); the
+gate. So the brain proposes (or calls a wrapped tool, which _becomes_ a proposal); the
 human (via UI/CLI) is the only one who can approve. See [`mcp-proxy.md`](mcp-proxy.md).
 
 ## Crates (Cargo workspace)
 
-| Crate | Role |
-|---|---|
-| `warren-types` | Shared domain types: `Workspace`, `SensorBinding`, `ApprovalPolicy`, `ApprovalRequest`, `Task`. |
-| `warren-core` | Orchestration engine. Modules: `registry`, `scheduler`, `approval`, `runner`, `docker`, `api`. |
-| `warren-cli` | `warren` binary. Drives the core. Argument parsing via **clap** (derive). Full parity with the UI (workspaces, agents, sensors, tasks, queue, schedules, sync, docker, run/tick); list commands paginate (`--limit`/`--offset`). |
-| `warren-mcp` | `warren-mcp` binary. Per-workspace MCP server (stdio JSON-RPC) — the agent's tool surface **and** the proxy (`proxy <server>`) fronting upstream comms MCPs. Reads + task/schedule management + actuator *propose*; never approve/reject. |
-| `warren-ui` | Desktop app built with **GPUI** (Zed's UI framework). Reads/writes core via the local API. |
+| Crate          | Role                                                                                                                                                                                                                                      |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `warren-types` | Shared domain types: `Workspace`, `SensorBinding`, `ApprovalPolicy`, `ApprovalRequest`, `Task`.                                                                                                                                           |
+| `warren-core`  | Orchestration engine. Modules: `registry`, `scheduler`, `approval`, `runner`, `docker`, `api`.                                                                                                                                            |
+| `warren-cli`   | `warren` binary. Drives the core. Argument parsing via **clap** (derive). Full parity with the UI (workspaces, agents, sensors, tasks, queue, schedules, sync, docker, run/tick); list commands paginate (`--limit`/`--offset`).          |
+| `warren-mcp`   | `warren-mcp` binary. Per-workspace MCP server (stdio JSON-RPC) — the agent's tool surface **and** the proxy (`proxy <server>`) fronting upstream comms MCPs. Reads + task/schedule management + actuator _propose_; never approve/reject. |
+| `warren-ui`    | Desktop app built with **GPUI** (Zed's UI framework). Reads/writes core via the local API.                                                                                                                                                |
 
 `warren-core` modules: `registry` (+ `McpServer` config), `store` (SQLite + text export),
 `approval`, `actuators` (incl. the `mcp:*` branch), `mcp_client` (re-spawns an upstream
@@ -102,6 +103,12 @@ MCP to execute an approved `mcp:*` call), `doctor`, `scheduler`, `runner`, `dock
 ([`mcp-proxy.md`](mcp-proxy.md)); the gate is unchanged because a wrapped act tool reuses
 `approval` verbatim.
 
+Each of `engine`, `store`, `registry`, `doctor`, `runner`, `integration` (and the
+equivalent hot spots in `warren-ui` and `warren-cli`) is a module **directory**, not a
+single file — `foo.rs` declares submodules under `foo/`, grouped by concern, so no file
+grows past a few hundred lines. See the code-organization rule in
+[`.agent/context/conventions.md`](../../.agent/context/conventions.md).
+
 ## Key design decisions
 
 - **Workspace = isolation boundary.** Own config, own permitted sensors, own
@@ -110,12 +117,12 @@ MCP to execute an approved `mcp:*` call), `doctor`, `scheduler`, `runner`, `dock
 - **Approval as a first-class object.** Every actuator call the brain wants
   becomes an `ApprovalRequest`. `ApprovalPolicy` decides Auto / RequireHuman /
   Forbid. Trust is **two-class**, not one global default:
-  - *Outward comms* (`whatsapp.send`, `discord.send`, …) → always
-    `RequireHuman`. The brain composes a **draft**, the human edits the exact
-    text, approves, then the actuator sends on the wire. Cannot be relaxed to
-    silent send (safety invariant).
-  - *Internal work* (`git.commit`, `task.update`, `memory.write`, …) → `Auto`
-    by default, toggled to `RequireHuman` per task.
+    - _Outward comms_ (`whatsapp.send`, `discord.send`, …) → always
+      `RequireHuman`. The brain composes a **draft**, the human edits the exact
+      text, approves, then the actuator sends on the wire. Cannot be relaxed to
+      silent send (safety invariant).
+    - _Internal work_ (`git.commit`, `task.update`, `memory.write`, …) → `Auto`
+      by default, toggled to `RequireHuman` per task.
 - **Sensors are wrapped MCP servers (pull).** A scheduled tick runs the agent; the
   agent pulls new messages via the proxied upstream MCP's read tools (the MCP's own
   pagination + an optional proxy "since-cursor" default), then writes/updates `Task`s

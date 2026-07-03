@@ -2,8 +2,8 @@
 title: Memory index
 status: current
 version: 0.1.0
-last_updated: 2026-06-30
-last_verified: 2026-06-30
+last_updated: 2026-07-03
+last_verified: 2026-07-03
 source_refs: []
 owner: "@rfluid"
 tags: [memory, index]
@@ -32,6 +32,7 @@ tags: [memory, index]
 - [`sqlite-dynamic-in-clause`](patterns/sqlite-dynamic-in-clause.md) — multi-value filters take `&[T]` (empty = all) + dynamic `IN (?, …)` via `params_from_iter`; "All = empty collection" unifies UI multi-select / CLI repeatable flag / MCP array. Bind query_map to a local (E0597).
 - [`markdown-diagram-cli-renderers`](patterns/markdown-diagram-cli-renderers.md) — GPUI markdown Mermaid renders in-process; DOT/PlantUML/Vega-Lite render through local SVG CLIs (`dot`, `plantuml`, `vl2svg`) and fall back to source with install hints when missing.
 - [`warren-context-menu-gap`](patterns/warren-context-menu-gap.md) — Warren has direct right-click event handling but no reusable Zed-style `ContextMenu` primitive yet; build that before promising visible right-click menu entries like `Copy Link`.
+- [`small-focused-modules`](patterns/small-focused-modules.md) — no giant `.rs` files: split anything approaching ~1000 lines into a `foo/` module dir grouped by concern, ~600-line target, tests always in a sibling file, re-export from the root so call sites don't move.
 
 ## Lessons
 - [`sqlite-sys-pin-stable-rust`](lessons/sqlite-sys-pin-stable-rust.md) — pin `libsqlite3-sys =0.35` / `rusqlite 0.37`; newer sys uses unstable `cfg_select!` and won't build on stable rustc.
