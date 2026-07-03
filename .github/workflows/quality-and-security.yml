@@ -116,4 +116,8 @@ jobs:
               run: cargo install cargo-audit --locked
 
             - name: Run cargo-audit
-              run: cargo audit
+              # RUSTSEC-2026-0194 / -0195 (quick-xml DoS, transitive via gpui's
+              # xcb and wayland-scanner deps): both pulled-in crates are already
+              # pinned to their latest published release with no upstream fix.
+              # Ignored until gpui bumps.
+              run: cargo audit --ignore RUSTSEC-2026-0194 --ignore RUSTSEC-2026-0195

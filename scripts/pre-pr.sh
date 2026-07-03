@@ -178,12 +178,16 @@ wait_for rustfmt clippy test selectable_text
 
 if gate_ok rustfmt clippy test selectable_text; then
     banner "Wave 2 — cargo_audit"
+    # RUSTSEC-2026-0194 / -0195 (quick-xml DoS, transitive via gpui's xcb and
+    # wayland-scanner deps): both pulled-in crates are already pinned to their
+    # latest published release with no upstream fix. Ignored until gpui bumps.
+    AUDIT_IGNORE=(--ignore RUSTSEC-2026-0194 --ignore RUSTSEC-2026-0195)
     if cargo audit --version >/dev/null 2>&1; then
-        launch cargo_audit cargo audit
+        launch cargo_audit cargo audit "${AUDIT_IGNORE[@]}"
     else
         echo "  Installing cargo-audit..."
         cargo install cargo-audit --locked >/dev/null
-        launch cargo_audit cargo audit
+        launch cargo_audit cargo audit "${AUDIT_IGNORE[@]}"
     fi
 
     banner "Gate — cargo_audit"
