@@ -99,9 +99,9 @@ impl AppState {
         self.act(move |eng| {
             let (s, result) = eng.run_schedule(&ws, &id)?;
             if result.success {
-                match &result.session_id {
-                    Some(sid) => Ok(format!(
-                        "Launched schedule {} — {} (resume: claude -r {sid})",
+                match &result.tmux_session {
+                    Some(tmux) => Ok(format!(
+                        "Launched schedule {} — {} (attach: tmux attach -t {tmux})",
                         s.id, s.name
                     )),
                     None => Ok(format!("Launched schedule {} — {}", s.id, s.name)),

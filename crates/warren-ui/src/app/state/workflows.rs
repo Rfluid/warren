@@ -69,9 +69,9 @@ impl AppState {
         self.act(move |eng| {
             let (w, result) = eng.run_workflow(&ws, &id)?;
             if result.success {
-                match &result.session_id {
-                    Some(sid) => Ok(format!(
-                        "Launched workflow {} — {} (resume: claude -r {sid})",
+                match &result.tmux_session {
+                    Some(tmux) => Ok(format!(
+                        "Launched workflow {} — {} (attach: tmux attach -t {tmux})",
                         w.id, w.name
                     )),
                     None => Ok(format!("Launched workflow {} — {}", w.id, w.name)),
