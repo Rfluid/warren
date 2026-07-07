@@ -2,8 +2,8 @@
 title: "CLI: warren feed"
 status: current
 version: 0.1.0
-last_updated: 2026-06-21
-last_verified: 2026-06-21
+last_updated: 2026-07-07
+last_verified: 2026-07-07
 source_refs:
   - path: crates/warren-cli/src/main.rs
   - path: crates/warren-core/src/engine.rs
@@ -56,6 +56,26 @@ warren feed list work --unread --limit 20
 ## `feed show <workspace> <id>`
 
 Full brief as JSON (title, markdown body, source, tags, timestamps, read state).
+
+## `feed edit <workspace> <id> [--title] [--body] [--source] [--tag]`
+
+Revise a brief in place. Every field is optional and independent — an omitted
+flag leaves that field untouched.
+
+```bash
+warren feed edit work brief_01HX… --title "Q2 dashboard recap (corrected)"
+```
+
+| Flag | Meaning |
+|---|---|
+| `--title <s>` | Replace the title. |
+| `--body <s>` | Replace the markdown body. |
+| `--source <s>` | Replace the source. |
+| `--tag <s>` | Replace **all** tags; repeatable (`--tag a --tag b`). Omit entirely to leave tags untouched. |
+
+Clap requires at least one value per `--tag` occurrence, so the CLI cannot
+express "clear all tags" — use the `feed_edit` MCP tool with `tags: []` for
+that, or `feed remove` + `feed post` again.
 
 ## `feed read <workspace> <id> [--unread]`
 

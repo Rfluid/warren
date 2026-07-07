@@ -209,6 +209,14 @@ struct Warren {
     task_title: Entity<TextInput>,
     task_detail: Entity<TextInput>,
 
+    // Add-brief form + edit-brief form.
+    brief_title: Entity<TextInput>,
+    brief_body: Entity<TextInput>,
+    brief_tags: Entity<TextInput>,
+    edit_brief_title: Entity<TextInput>,
+    edit_brief_body: Entity<TextInput>,
+    edit_brief_tags: Entity<TextInput>,
+
     // Live-filter search boxes (Approvals / Tasks / Feed / Workflows / Schedules).
     appr_search: Entity<TextInput>,
     task_search: Entity<TextInput>,
@@ -298,6 +306,12 @@ impl Warren {
             edit_agent_command: mk(cx, "launch command"),
             task_title: mk(cx, "task title"),
             task_detail: mk_multi(cx, "detail (optional)", 3, 10),
+            brief_title: mk(cx, "brief title"),
+            brief_body: mk_multi(cx, "markdown body", 3, 10),
+            brief_tags: mk(cx, "tags, space-separated (optional)"),
+            edit_brief_title: mk(cx, "brief title"),
+            edit_brief_body: mk_multi(cx, "markdown body", 3, 10),
+            edit_brief_tags: mk(cx, "tags, space-separated (optional)"),
             appr_search,
             task_search,
             feed_search,

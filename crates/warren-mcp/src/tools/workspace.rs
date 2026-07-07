@@ -64,6 +64,19 @@ pub fn list() -> Value {
             },
             "required": ["title","body"]
         })),
+        tool("feed_edit",
+            "Revise a brief in place: replace its title, body, source, and/or tags (omitted fields are left untouched).",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "title": {"type": "string"},
+                    "body": {"type": "string"},
+                    "source": {"type": "string"},
+                    "tags": {"type": "array", "items": {"type": "string"}, "description": "Replaces all tags. Omit to leave tags untouched."}
+                },
+                "required": ["id"]
+            })),
         tool("feed_list", "List feed briefs, newest first. Read-only. Use to check what you already posted (dedup) before posting again.", json!({
             "type": "object",
             "properties": {
@@ -261,6 +274,17 @@ pub fn call(eng: &Engine, ws: &str, name: &str, args: &Value) -> Result<String, 
             let tags = str_vec(args, "tags");
             let b = eng
                 .create_brief(ws, title, body, source, tags)
+                .map_err(map)?;
+            Ok(to_text(&b))
+        }
+        "feed_edit" => {
+            let id = req_str(args, "id")?;
+            let title = opt_str(args, "title");
+            let body = opt_str(args, "body");
+            let source = opt_str(args, "source");
+            let tags = args.get("tags").map(|_| str_vec(args, "tags"));
+            let b = eng
+                .edit_brief(ws, id, title, body, source, tags)
                 .map_err(map)?;
             Ok(to_text(&b))
         }

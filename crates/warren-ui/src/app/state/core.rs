@@ -30,6 +30,8 @@ impl AppState {
             briefs: Vec::new(),
             expanded_briefs: HashSet::new(),
             confirm_remove_brief: None,
+            brief_form_open: false,
+            editing_brief_id: None,
             feed_read_filter: Vec::new(),
             schedules: Vec::new(),
             workflows: Vec::new(),

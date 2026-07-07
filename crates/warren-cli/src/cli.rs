@@ -283,6 +283,22 @@ pub(crate) enum FeedCmd {
         #[arg(long = "tag")]
         tags: Vec<String>,
     },
+    /// Revise a brief in place (title / body / source / tags). Omitted
+    /// fields are left untouched.
+    Edit {
+        workspace: String,
+        id: String,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        body: Option<String>,
+        #[arg(long)]
+        source: Option<String>,
+        /// Replace all tags (repeatable). Omit the flag entirely to leave
+        /// tags untouched.
+        #[arg(long = "tag")]
+        tags: Option<Vec<String>>,
+    },
     /// List feed briefs (newest first, paginated).
     List {
         workspace: String,

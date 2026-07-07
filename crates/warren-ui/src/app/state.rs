@@ -161,6 +161,10 @@ pub struct AppState {
     pub expanded_briefs: HashSet<String>,
     /// Brief id awaiting a remove confirmation (two-step trash button).
     pub confirm_remove_brief: Option<String>,
+    /// Whether the add-brief form is open.
+    pub brief_form_open: bool,
+    /// Brief being edited inline, if any.
+    pub editing_brief_id: Option<String>,
     /// Read/unread filter for the Feed pane (empty = show every brief);
     /// multi-select.
     pub feed_read_filter: Vec<FeedReadFilter>,

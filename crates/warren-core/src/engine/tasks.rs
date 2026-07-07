@@ -125,6 +125,37 @@ impl Engine {
             .ok_or_else(|| Error::BriefNotFound(id.to_string()))
     }
 
+    /// Revise a brief in place: only the given fields change, others are left
+    /// untouched. `tags: Some(vec![])` clears tags; `None` leaves them as-is.
+    pub fn edit_brief(
+        &self,
+        ws: &str,
+        id: &str,
+        title: Option<&str>,
+        body: Option<&str>,
+        source: Option<&str>,
+        tags: Option<Vec<String>>,
+    ) -> Result<Brief> {
+        let store = self.store(ws)?;
+        let mut b = store
+            .get_brief(id)?
+            .ok_or_else(|| Error::BriefNotFound(id.to_string()))?;
+        if let Some(t) = title {
+            b.title = t.to_string();
+        }
+        if let Some(bd) = body {
+            b.body = bd.to_string();
+        }
+        if let Some(s) = source {
+            b.source = s.to_string();
+        }
+        if let Some(tg) = tags {
+            b.tags = tg;
+        }
+        store.upsert_brief(&b)?;
+        Ok(b)
+    }
+
     /// Mark a brief read (`read=true`, stamps now) or unread (`read=false`).
     pub fn set_brief_read(&self, ws: &str, id: &str, read: bool) -> Result<Brief> {
         let store = self.store(ws)?;

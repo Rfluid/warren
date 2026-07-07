@@ -18,6 +18,24 @@ pub(crate) fn feed(eng: &Engine, c: FeedCmd) -> Result<()> {
             let b = eng.create_brief(&workspace, &title, &body, &source, tags)?;
             println!("posted brief {} — {}", b.id, b.title);
         }
+        FeedCmd::Edit {
+            workspace,
+            id,
+            title,
+            body,
+            source,
+            tags,
+        } => {
+            let b = eng.edit_brief(
+                &workspace,
+                &id,
+                title.as_deref(),
+                body.as_deref(),
+                source.as_deref(),
+                tags,
+            )?;
+            println!("edited brief {} — {}", b.id, b.title);
+        }
         FeedCmd::List {
             workspace,
             unread,

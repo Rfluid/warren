@@ -2,8 +2,8 @@
 title: Warren — the Feed (read-only agent briefs)
 status: current
 version: 0.1.0
-last_updated: 2026-06-21
-last_verified: 2026-06-21
+last_updated: 2026-07-07
+last_verified: 2026-07-07
 source_refs:
   - path: crates/warren-types/src/lib.rs
   - path: crates/warren-core/src/store.rs
@@ -65,14 +65,19 @@ the human marks it read. Durable in the per-workspace SQLite `feed` table and
 
 ## Surfaces (full parity)
 
-- **MCP** (the agent): `feed_post`, `feed_list` (dedup against yesterday),
-  `feed_get`, `feed_delete`.
-- **CLI** (the human): `warren feed post|list|show|read|remove`
+- **MCP** (the agent): `feed_post`, `feed_edit` (partial update — title/body/
+  source/tags, omitted fields untouched), `feed_list` (dedup against
+  yesterday), `feed_get`, `feed_delete`.
+- **CLI** (the human): `warren feed post|edit|list|show|read|remove`
   ([../../manuals/cli/feed.md](../../manuals/cli/feed.md)).
 - **UI** (the human): a **Feed** pane — newest-first cards, an unread badge on
-  the tab, a mark-read/unread toggle, and a two-step delete (mirrors Schedules).
+  the tab, an "+ New brief" form to post one by hand, an inline pencil-edit
+  form (mirrors Workflows), a mark-read/unread toggle, and a two-step delete
+  (mirrors Schedules).
 
-Delete is reachable on all three surfaces by design.
+Create, edit, and delete are all reachable on every surface by design — a
+human can author and revise a brief directly, not just read what the agent
+posted.
 
 ## What this is not (yet)
 

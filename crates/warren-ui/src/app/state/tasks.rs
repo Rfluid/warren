@@ -170,6 +170,40 @@ impl AppState {
         });
     }
 
+    pub fn add_brief(&mut self, title: String, body: String, tags: String) {
+        let ws = match self.require_ws() {
+            Ok(w) => w,
+            Err(e) => return self.fail(e),
+        };
+        if title.trim().is_empty() {
+            return self.fail("brief title is required");
+        }
+        let (title, body) = (title.trim().to_string(), body.trim().to_string());
+        let tags: Vec<String> = tags.split_whitespace().map(str::to_string).collect();
+        self.act(move |eng| {
+            let b = eng.create_brief(&ws, &title, &body, "human", tags)?;
+            Ok(format!("Posted brief {} — {}", b.id, b.title))
+        });
+        self.brief_form_open = false;
+    }
+
+    pub fn update_brief(&mut self, id: String, title: String, body: String, tags: String) {
+        let ws = match self.require_ws() {
+            Ok(w) => w,
+            Err(e) => return self.fail(e),
+        };
+        if title.trim().is_empty() {
+            return self.fail("brief title is required");
+        }
+        let (title, body) = (title.trim().to_string(), body.trim().to_string());
+        let tags: Vec<String> = tags.split_whitespace().map(str::to_string).collect();
+        self.act(move |eng| {
+            let b = eng.edit_brief(&ws, &id, Some(&title), Some(&body), None, Some(tags))?;
+            Ok(format!("Updated brief {} — {}", b.id, b.title))
+        });
+        self.editing_brief_id = None;
+    }
+
     pub fn delete_brief(&mut self, id: String) {
         let ws = match self.require_ws() {
             Ok(w) => w,

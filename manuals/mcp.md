@@ -2,8 +2,8 @@
 title: "warren-mcp — the agent's tool surface"
 status: current
 version: 0.1.0
-last_updated: 2026-06-29
-last_verified: 2026-06-29
+last_updated: 2026-07-07
+last_verified: 2026-07-07
 source_refs:
   - path: crates/warren-mcp/src/main.rs
   - path: crates/warren-mcp/src/tools.rs
@@ -73,6 +73,7 @@ workspaces — the permission boundary holds by construction.
 | `task_set_trust` (id, auto) | Per-task trust toggle (F10). |
 | `task_delete` (id) | Permanently delete a task. Irreversible. |
 | `feed_post` (title, body, source?, tags?) | Post a read-only **brief** (digest) to the feed. Internal/auto — never gated. |
+| `feed_edit` (id, title?, body?, source?, tags?) | **Revise** a brief in place. Omitted fields are left untouched; `tags: []` clears tags. |
 | `feed_list` (unread_only?, limit?, offset?) | List feed briefs (dedup before posting). |
 | `feed_get` (id) | One brief. |
 | `feed_delete` (id) | Permanently delete a brief. Irreversible. |
