@@ -183,22 +183,68 @@ impl TextInput {
     }
 
     pub(super) fn home(&mut self, _: &Home, _: &mut Window, cx: &mut Context<Self>) {
-        // Multi-line: start of the current logical line; single-line: start.
-        let target = if self.multiline {
-            self.line_bounds(self.cursor_offset()).0
-        } else {
-            0
-        };
-        self.move_to(target, cx);
+        self.move_to(self.home_target(), cx);
     }
 
     pub(super) fn end(&mut self, _: &End, _: &mut Window, cx: &mut Context<Self>) {
-        let target = if self.multiline {
+        self.move_to(self.end_target(), cx);
+    }
+
+    pub(super) fn select_home(&mut self, _: &SelectHome, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(self.home_target(), cx);
+    }
+
+    pub(super) fn select_end(&mut self, _: &SelectEnd, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(self.end_target(), cx);
+    }
+
+    pub(super) fn document_start(
+        &mut self,
+        _: &DocumentStart,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.move_to(0, cx);
+    }
+
+    pub(super) fn document_end(&mut self, _: &DocumentEnd, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(self.content.len(), cx);
+    }
+
+    pub(super) fn select_to_document_start(
+        &mut self,
+        _: &SelectToDocumentStart,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_to(0, cx);
+    }
+
+    pub(super) fn select_to_document_end(
+        &mut self,
+        _: &SelectToDocumentEnd,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_to(self.content.len(), cx);
+    }
+
+    /// Start of the current logical line (multi-line) or the field (single).
+    fn home_target(&self) -> usize {
+        if self.multiline {
+            self.line_bounds(self.cursor_offset()).0
+        } else {
+            0
+        }
+    }
+
+    /// End of the current logical line (multi-line) or the field (single).
+    fn end_target(&self) -> usize {
+        if self.multiline {
             self.line_bounds(self.cursor_offset()).1
         } else {
             self.content.len()
-        };
-        self.move_to(target, cx);
+        }
     }
 
     pub(super) fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {

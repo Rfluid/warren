@@ -76,6 +76,12 @@ actions!(
         SelectAll,
         Home,
         End,
+        SelectHome,
+        SelectEnd,
+        DocumentStart,
+        DocumentEnd,
+        SelectToDocumentStart,
+        SelectToDocumentEnd,
         Newline,
         Paste,
         Cut,
@@ -101,6 +107,14 @@ pub fn register_keybindings(cx: &mut App) {
         KeyBinding::new("shift-right", SelectRight, ctx),
         KeyBinding::new("home", Home, ctx),
         KeyBinding::new("end", End, ctx),
+        // Shift extends the selection to the line edge; ctrl jumps to the
+        // document edge (and ctrl-shift selects to it).
+        KeyBinding::new("shift-home", SelectHome, ctx),
+        KeyBinding::new("shift-end", SelectEnd, ctx),
+        KeyBinding::new("ctrl-home", DocumentStart, ctx),
+        KeyBinding::new("ctrl-end", DocumentEnd, ctx),
+        KeyBinding::new("ctrl-shift-home", SelectToDocumentStart, ctx),
+        KeyBinding::new("ctrl-shift-end", SelectToDocumentEnd, ctx),
         // Enter inserts a newline in multi-line editors (ignored single-line, so
         // it bubbles up to any form-level handler). shift-enter is an alias.
         KeyBinding::new("enter", Newline, ctx),
@@ -130,6 +144,12 @@ pub fn register_keybindings(cx: &mut App) {
         KeyBinding::new("alt-delete", DeleteWordRight, ctx),
         KeyBinding::new("cmd-left", Home, ctx),
         KeyBinding::new("cmd-right", End, ctx),
+        KeyBinding::new("cmd-shift-left", SelectHome, ctx),
+        KeyBinding::new("cmd-shift-right", SelectEnd, ctx),
+        KeyBinding::new("cmd-up", DocumentStart, ctx),
+        KeyBinding::new("cmd-down", DocumentEnd, ctx),
+        KeyBinding::new("cmd-shift-up", SelectToDocumentStart, ctx),
+        KeyBinding::new("cmd-shift-down", SelectToDocumentEnd, ctx),
     ]);
 }
 
