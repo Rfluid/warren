@@ -97,7 +97,9 @@ fn activate_selection(
                 *prev.borrow_mut() = 0..0;
             }
         }
-        registry.active.insert(scope.clone(), Rc::downgrade(my_range));
+        registry
+            .active
+            .insert(scope.clone(), Rc::downgrade(my_range));
     }
 }
 
