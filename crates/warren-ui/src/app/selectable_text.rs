@@ -38,18 +38,68 @@
 //! (the rule is grep-enforced by `scripts/check-selectable-text.sh`).
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::ops::Range;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use gpui::{
     fill, point, rgba, App, Bounds, ClipboardItem, CursorStyle, DispatchPhase, Element, ElementId,
-    GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement,
-    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    SharedString, StyledText, TextLayout, Window,
+    Global, GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId,
+    IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
+    Pixels, Point, SharedString, StyledText, TextLayout, Window,
 };
 
 /// Selection-highlight tint (matches the editable `TextInput` selection).
 const SELECTION_BG: u32 = 0x7aa2f733;
+
+/// A namespace that a [`SelectableText`] selection belongs to. Starting a new
+/// selection clears every *other* live selection that shares at least one scope
+/// with the one being started — so two runs in the same scope can't stay
+/// highlighted at once, while runs in disjoint scopes are independent.
+///
+/// [`Global`](SelectionScope::Global) is the default and behaves as one shared
+/// namespace across the whole app: unless a caller opts into a narrower scope,
+/// every selection mutually excluses every other. `Named` scopes are the escape
+/// hatch for future features — a run can subscribe to a private scope (and only
+/// that scope) to opt out of the global "single selection" behavior.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum SelectionScope {
+    /// The default app-wide scope. All global selections exclude each other.
+    Global,
+    /// A named scope; only selections sharing this name exclude each other.
+    /// Reserved for future scoped-selection features.
+    #[allow(dead_code)]
+    Named(SharedString),
+}
+
+/// App-global registry mapping each active scope to the selection currently
+/// holding it. Stored as a [`Weak`] so a dropped element's entry becomes inert
+/// on its own (upgrade fails) without needing explicit cleanup.
+#[derive(Default)]
+struct SelectionRegistry {
+    active: HashMap<SelectionScope, Weak<RefCell<Range<usize>>>>,
+}
+
+impl Global for SelectionRegistry {}
+
+/// Begin a selection owned by `my_range` across `scopes`: clear any other live
+/// selection registered in a shared scope, then claim those scopes for this one.
+/// The `ptr_eq` guard keeps a run from clearing *itself* when it re-anchors.
+fn activate_selection(
+    cx: &mut App,
+    scopes: &[SelectionScope],
+    my_range: &Rc<RefCell<Range<usize>>>,
+) {
+    let registry = cx.default_global::<SelectionRegistry>();
+    for scope in scopes {
+        if let Some(prev) = registry.active.get(scope).and_then(Weak::upgrade) {
+            if !Rc::ptr_eq(&prev, my_range) {
+                *prev.borrow_mut() = 0..0;
+            }
+        }
+        registry.active.insert(scope.clone(), Rc::downgrade(my_range));
+    }
+}
 
 /// Per-element selection state, persisted across frames via
 /// [`Window::with_element_state`]. The `Rc` cells are cloned into the paint-time
@@ -83,6 +133,9 @@ pub struct SelectableText {
     text: SharedString,
     inner: StyledText,
     links: Vec<(Range<usize>, SharedString)>,
+    /// Scopes this selection participates in (see [`SelectionScope`]). Defaults
+    /// to `[Global]`; override with [`in_scopes`](Self::in_scopes).
+    scopes: Vec<SelectionScope>,
 }
 
 impl SelectableText {
@@ -95,7 +148,17 @@ impl SelectableText {
             text: text.clone(),
             inner: StyledText::new(text),
             links: Vec::new(),
+            scopes: vec![SelectionScope::Global],
         }
+    }
+
+    /// Replace the scopes this run participates in (default `[Global]`). Pass a
+    /// single narrow scope to opt a run out of the app-wide "single selection"
+    /// behavior, or several to have it excluded by any of them.
+    #[allow(dead_code)]
+    pub fn in_scopes(mut self, scopes: impl IntoIterator<Item = SelectionScope>) -> Self {
+        self.scopes = scopes.into_iter().collect();
+        self
     }
 
     /// Like [`new`](Self::new) but paints inline style runs (bold, italic,
@@ -116,6 +179,7 @@ impl SelectableText {
             text: text.clone(),
             inner: StyledText::new(text).with_highlights(highlights),
             links: Vec::new(),
+            scopes: vec![SelectionScope::Global],
         }
     }
 
@@ -132,6 +196,7 @@ impl SelectableText {
             text: text.clone(),
             inner: StyledText::new(text).with_highlights(highlights),
             links,
+            scopes: vec![SelectionScope::Global],
         }
     }
 
@@ -255,6 +320,7 @@ impl Element for SelectableText {
         let layout = self.inner.layout().clone();
         let text = self.text.clone();
         let links = self.links.clone();
+        let scopes = self.scopes.clone();
 
         window.with_element_state::<SelectionState, _>(global_id.unwrap(), |state, window| {
             let state = state.unwrap_or_default();
@@ -276,16 +342,31 @@ impl Element for SelectableText {
 
             // 2a. Press inside ⇒ start a drag, anchoring at the clicked offset.
             window.on_mouse_event({
-                let (anchor, range, dragging, layout, hitbox, links) = (
+                let (anchor, range, dragging, layout, hitbox, links, scopes) = (
                     state.anchor.clone(),
                     state.range.clone(),
                     state.dragging.clone(),
                     layout.clone(),
                     hitbox.clone(),
                     links.clone(),
+                    scopes.clone(),
                 );
                 move |event: &MouseDownEvent, phase, window: &mut Window, cx: &mut App| {
-                    if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
+                    if phase != DispatchPhase::Bubble {
+                        return;
+                    }
+                    if !hitbox.is_hovered(window) {
+                        // Press landed outside this run (blank space or another
+                        // widget): drop our selection so a click anywhere clears
+                        // it, not only a click on another selectable run.
+                        if event.button == MouseButton::Left && !range.borrow().is_empty() {
+                            *range.borrow_mut() = 0..0;
+                            dragging.set(false);
+                            window.refresh();
+                        }
+                        return;
+                    }
+                    {
                         if event.button == MouseButton::Right {
                             if let Some(url) =
                                 SelectableText::link_at(&links, &layout, event.position)
@@ -299,6 +380,9 @@ impl Element for SelectableText {
                         if event.button != MouseButton::Left {
                             return;
                         }
+                        // Clear any other selection sharing a scope, then claim
+                        // ours — so only one run per scope stays highlighted.
+                        activate_selection(cx, &scopes, &range);
                         let ix = SelectableText::offset_at(&layout, event.position);
                         anchor.set(ix);
                         *range.borrow_mut() = ix..ix;
