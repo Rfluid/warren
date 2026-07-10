@@ -379,44 +379,47 @@ impl Warren {
             None => div().child(muted("No workspace selected")),
         };
 
-        // Build the update chip before `tabs` (whose lazy map closure borrows
-        // `cx`) so its `cx.listener`s don't overlap that borrow.
+        // Build the update chip before `tabs` so its listeners do not overlap
+        // the context reads used to calculate live badge counts.
         let update_chip = self
             .show_update_button()
             .then(|| self.render_update_button(cx));
 
-        let tabs = Pane::ALL.iter().map(|p| {
-            let p = *p;
-            let selected = self.state.pane == p;
-            let count = self.pane_badge(p);
-            let label = if let Some(n) = count {
-                format!("{} {}", p.label(), n)
-            } else {
-                p.label().to_string()
-            };
-            div()
-                .id(p.label())
-                .flex_shrink_0()
-                .px_3()
-                .py_1()
-                .pb(px(6.))
-                .cursor_pointer()
-                .text_sm()
-                .border_b_2()
-                .border_color(rgb(if selected {
-                    theme::ACCENT
+        let tabs = Pane::ALL
+            .iter()
+            .map(|p| {
+                let p = *p;
+                let selected = self.state.pane == p;
+                let count = self.pane_badge(p, cx);
+                let label = if let Some(n) = count {
+                    format!("{} {}", p.label(), n)
                 } else {
-                    theme::SURFACE
-                }))
-                .text_color(rgb(if selected { theme::TEXT } else { theme::MUTED }))
-                .rounded_t_md()
-                .hover(|s| s.bg(rgb(theme::PANEL)).text_color(rgb(theme::TEXT)))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.state.set_pane(p);
-                    cx.notify();
-                }))
-                .child(label)
-        });
+                    p.label().to_string()
+                };
+                div()
+                    .id(p.label())
+                    .flex_shrink_0()
+                    .px_3()
+                    .py_1()
+                    .pb(px(6.))
+                    .cursor_pointer()
+                    .text_sm()
+                    .border_b_2()
+                    .border_color(rgb(if selected {
+                        theme::ACCENT
+                    } else {
+                        theme::SURFACE
+                    }))
+                    .text_color(rgb(if selected { theme::TEXT } else { theme::MUTED }))
+                    .rounded_t_md()
+                    .hover(|s| s.bg(rgb(theme::PANEL)).text_color(rgb(theme::TEXT)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.state.set_pane(p);
+                        cx.notify();
+                    }))
+                    .child(label)
+            })
+            .collect::<Vec<_>>();
 
         div()
             .flex()
@@ -463,39 +466,72 @@ impl Warren {
             )
     }
 
-    /// Optional count badge for a pane tab.
-    fn pane_badge(&self, p: Pane) -> Option<usize> {
-        let n = match p {
-            Pane::Approvals => self
-                .state
-                .approvals
-                .iter()
-                .filter(|a| a.state == ApprovalState::Pending)
-                .count(),
-            Pane::Tasks => self.state.tasks.len(),
-            Pane::Feed => self
-                .state
-                .briefs
-                .iter()
-                .filter(|b| b.read_at.is_none())
-                .count(),
-            Pane::Workflows => self.state.workflows.len(),
-            Pane::Schedules => self.state.schedules.len(),
+    /// Count badge for a pane tab. Searchable panes use the same predicates as
+    /// their row renderers, so the count cannot diverge from the visible list.
+    fn pane_badge(&self, pane: Pane, cx: &mut Context<Self>) -> Option<usize> {
+        let count = match pane {
+            Pane::Approvals => {
+                let query = self.appr_search.read(cx).content();
+                self.state
+                    .approvals
+                    .iter()
+                    .filter(|approval| {
+                        approval_matches(approval, &self.state.approval_status_filter, &query)
+                    })
+                    .count()
+            }
+            Pane::Tasks => {
+                let query = self.task_search.read(cx).content();
+                self.state
+                    .tasks
+                    .iter()
+                    .filter(|task| task_matches(task, &self.state.task_status_filter, &query))
+                    .count()
+            }
+            Pane::Feed => {
+                let query = self.feed_search.read(cx).content();
+                self.state
+                    .briefs
+                    .iter()
+                    .filter(|brief| brief_matches(brief, &self.state.feed_read_filter, &query))
+                    .count()
+            }
+            Pane::Workflows => {
+                let query = self.wf_search.read(cx).content();
+                self.state
+                    .workflows
+                    .iter()
+                    .filter(|workflow| workflow_matches(workflow, &query))
+                    .count()
+            }
+            Pane::Schedules => {
+                let query = self.sched_search.read(cx).content();
+                self.state
+                    .schedules
+                    .iter()
+                    .filter(|schedule| {
+                        let workflow = self.state.workflow_name(&schedule.workflow_id);
+                        let spec = format::spec_label(&schedule.spec);
+                        schedule_matches(schedule, &workflow, &spec, &query)
+                    })
+                    .count()
+            }
             Pane::Mcp => self.state.mcp_servers.len(),
             Pane::Integrations => self
                 .state
                 .integration_health
                 .iter()
-                .filter(|h| !h.healthy)
+                .filter(|health| !health.healthy)
                 .count(),
             Pane::Doctor => self
                 .state
                 .doctor_report
                 .as_ref()
-                .map(|r| {
-                    r.checks
+                .map(|report| {
+                    report
+                        .checks
                         .iter()
-                        .filter(|c| c.status != warren_types::CheckStatus::Ok)
+                        .filter(|check| check.status != warren_types::CheckStatus::Ok)
                         .count()
                 })
                 .unwrap_or(0),
@@ -503,7 +539,26 @@ impl Warren {
             Pane::Health => 0,
             Pane::Agents => self.state.agents.len(),
         };
-        (n > 0).then_some(n)
+
+        let filter_active = match pane {
+            Pane::Approvals => {
+                !self.state.approval_status_filter.is_empty()
+                    || !self.appr_search.read(cx).content().trim().is_empty()
+            }
+            Pane::Tasks => {
+                !self.state.task_status_filter.is_empty()
+                    || !self.task_search.read(cx).content().trim().is_empty()
+            }
+            Pane::Feed => {
+                !self.state.feed_read_filter.is_empty()
+                    || !self.feed_search.read(cx).content().trim().is_empty()
+            }
+            Pane::Workflows => !self.wf_search.read(cx).content().trim().is_empty(),
+            Pane::Schedules => !self.sched_search.read(cx).content().trim().is_empty(),
+            _ => false,
+        };
+
+        (count > 0 || filter_active).then_some(count)
     }
 
     fn render_pane(&self, cx: &mut Context<Self>) -> AnyElement {

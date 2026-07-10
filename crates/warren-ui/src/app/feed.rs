@@ -10,14 +10,7 @@ impl Warren {
             self.state
                 .briefs
                 .iter()
-                .filter(|b| {
-                    read_filter.is_empty()
-                        || read_filter.iter().any(|f| match f {
-                            FeedReadFilter::Read => b.read_at.is_some(),
-                            FeedReadFilter::Unread => b.read_at.is_none(),
-                        })
-                })
-                .filter(|b| matches_query(&query, &[&b.title, &b.body, &b.tags.join(" "), &b.id]))
+                .filter(|b| brief_matches(b, read_filter, &query))
                 .enumerate()
                 .map(|(ix, b)| {
                     // Editing this one? Swap the row for the inline edit form.

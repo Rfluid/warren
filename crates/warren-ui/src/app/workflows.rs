@@ -9,7 +9,7 @@ impl Warren {
             .state
             .workflows
             .iter()
-            .filter(|w| matches_query(&query, &[&w.name, &w.command, &w.args.join(" "), &w.id]))
+            .filter(|w| workflow_matches(w, &query))
             .enumerate()
             .map(|(ix, w)| {
                 // Editing this one? Swap the row for the inline edit form.

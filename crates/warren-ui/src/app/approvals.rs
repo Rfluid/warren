@@ -11,21 +11,7 @@ impl Warren {
             .state
             .approvals
             .iter()
-            .filter(|a| status_filter.is_empty() || status_filter.contains(&a.state))
-            .filter(|a| {
-                matches_query(
-                    &query,
-                    &[
-                        &a.actuator,
-                        a.reason.as_deref().unwrap_or(""),
-                        a.source.as_deref().unwrap_or(""),
-                        a.draft.as_deref().unwrap_or(""),
-                        &format::payload_summary(a),
-                        &a.id,
-                        &format!("{:?}", a.state),
-                    ],
-                )
-            })
+            .filter(|a| approval_matches(a, status_filter, &query))
             .enumerate()
             .map(|(ix, a)| {
                 let outward = is_outward(&a.actuator);

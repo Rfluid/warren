@@ -271,6 +271,71 @@ pub(super) fn matches_query(query: &str, fields: &[&str]) -> bool {
     fields.iter().any(|f| f.to_lowercase().contains(&q))
 }
 
+pub(super) fn approval_matches(
+    approval: &warren_types::ApprovalRequest,
+    states: &[ApprovalState],
+    query: &str,
+) -> bool {
+    (states.is_empty() || states.contains(&approval.state))
+        && matches_query(
+            query,
+            &[
+                &approval.actuator,
+                approval.reason.as_deref().unwrap_or(""),
+                approval.source.as_deref().unwrap_or(""),
+                approval.draft.as_deref().unwrap_or(""),
+                &format::payload_summary(approval),
+                &approval.id,
+                &format!("{:?}", approval.state),
+            ],
+        )
+}
+
+pub(super) fn task_matches(task: &warren_types::Task, states: &[TaskState], query: &str) -> bool {
+    (states.is_empty() || states.contains(&task.state))
+        && matches_query(query, &[&task.title, &task.detail, &task.id])
+}
+
+pub(super) fn brief_matches(
+    brief: &warren_types::Brief,
+    read_filters: &[FeedReadFilter],
+    query: &str,
+) -> bool {
+    (read_filters.is_empty()
+        || read_filters.iter().any(|filter| match filter {
+            FeedReadFilter::Read => brief.read_at.is_some(),
+            FeedReadFilter::Unread => brief.read_at.is_none(),
+        }))
+        && matches_query(
+            query,
+            &[&brief.title, &brief.body, &brief.tags.join(" "), &brief.id],
+        )
+}
+
+pub(super) fn workflow_matches(workflow: &warren_types::Workflow, query: &str) -> bool {
+    matches_query(
+        query,
+        &[
+            &workflow.name,
+            &workflow.command,
+            &workflow.args.join(" "),
+            &workflow.id,
+        ],
+    )
+}
+
+pub(super) fn schedule_matches(
+    schedule: &warren_types::Schedule,
+    workflow_name: &str,
+    spec_label: &str,
+    query: &str,
+) -> bool {
+    matches_query(
+        query,
+        &[&schedule.name, workflow_name, &schedule.id, spec_label],
+    )
+}
+
 /// Toggle a multi-select filter: `None` is the "All" pill (clears the set);
 /// `Some(v)` flips `v`'s membership (select if absent, deselect if present).
 /// Empty `selected` means "All".
@@ -356,6 +421,10 @@ pub(super) fn field(label: &str, input: &Entity<TextInput>) -> Div {
         .child(faint(label.to_string()))
         .child(input.clone())
 }
+
+#[cfg(test)]
+#[path = "widgets_tests.rs"]
+mod tests;
 
 /// A panel/card container.
 pub(super) fn card() -> Div {

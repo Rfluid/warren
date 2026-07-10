@@ -10,8 +10,7 @@ impl Warren {
             .state
             .tasks
             .iter()
-            .filter(|t| status_filter.is_empty() || status_filter.contains(&t.state))
-            .filter(|t| matches_query(&query, &[&t.title, &t.detail, &t.id]))
+            .filter(|t| task_matches(t, status_filter, &query))
             .enumerate()
             .map(|(ix, t)| {
                 let trust_color = if t.auto { theme::MUTED } else { theme::GATE };

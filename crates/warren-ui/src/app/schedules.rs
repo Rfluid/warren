@@ -12,7 +12,7 @@ impl Warren {
             .filter(|s| {
                 let wf = self.state.workflow_name(&s.workflow_id);
                 let spec = format::spec_label(&s.spec);
-                matches_query(&query, &[&s.name, &wf, &s.id, &spec])
+                schedule_matches(s, &wf, &spec, &query)
             })
             .enumerate()
             .map(|(ix, s)| {
