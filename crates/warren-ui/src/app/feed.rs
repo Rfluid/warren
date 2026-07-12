@@ -203,8 +203,8 @@ impl Warren {
             } else {
                 None
             })
-            .child(self.render_feed_read_filter(cx))
             .child(search_box(&self.feed_search))
+            .child(self.render_feed_read_filter(cx))
             .children(if rows.is_empty() {
                 Some(card().child(muted(if self.state.briefs.is_empty() {
                     "No briefs yet."
