@@ -179,24 +179,35 @@ impl Warren {
             )
             .child(
                 div()
-                    .id("ws-list")
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .px_2()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .children(rows)
-                    .children(if self.state.workspaces.is_empty() {
-                        Some(
-                            div()
-                                .p_2()
-                                .child(muted("No workspaces yet. Click + to add one.")),
-                        )
-                    } else {
-                        None
-                    }),
+                    .child(
+                        div()
+                            .id("ws-list")
+                            .absolute()
+                            .top_0()
+                            .right_0()
+                            .bottom_0()
+                            .left_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.sidebar_scroll)
+                            .px_2()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .children(rows)
+                            .children(if self.state.workspaces.is_empty() {
+                                Some(
+                                    div()
+                                        .p_2()
+                                        .child(muted("No workspaces yet. Click + to add one.")),
+                                )
+                            } else {
+                                None
+                            }),
+                    )
+                    .child(scrollbar::v_scrollbar(self.sidebar_scroll.clone(), cx)),
             )
             .children(if self.state.workspace_form_open {
                 Some(self.render_workspace_form(cx))
@@ -348,12 +359,23 @@ impl Warren {
             .child(self.render_topbar(cx))
             .child(
                 div()
-                    .id("pane")
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .p_4()
-                    .child(self.render_pane(cx)),
+                    .child(
+                        div()
+                            .id("pane")
+                            .absolute()
+                            .top_0()
+                            .right_0()
+                            .bottom_0()
+                            .left_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.main_scroll)
+                            .p_4()
+                            .child(self.render_pane(cx)),
+                    )
+                    .child(scrollbar::v_scrollbar(self.main_scroll.clone(), cx)),
             )
     }
 

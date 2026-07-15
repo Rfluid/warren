@@ -17,6 +17,7 @@ mod markdown;
 mod mcp;
 mod ops;
 mod schedules;
+mod scrollbar;
 mod selectable_text;
 mod sensors;
 mod shell;
@@ -33,11 +34,13 @@ use std::time::Duration;
 use gpui::{
     actions, div, prelude::*, px, radians, rgb, size, svg, Animation, AnimationExt, AnyElement,
     App, Application, Bounds, ClipboardItem, Context, CursorStyle, Div, ElementId, Entity,
-    Focusable, FontWeight, KeyBinding, MouseButton, MouseMoveEvent, SharedString, Stateful, Svg,
-    TitlebarOptions, Transformation, Window, WindowBounds, WindowOptions,
+    Focusable, FontWeight, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
+    ScrollHandle, SharedString, Stateful, Svg, TitlebarOptions, Transformation, Window,
+    WindowBounds, WindowOptions,
 };
 
 use crate::updater::{self, UpdateInfo};
+use scrollbar::ScrollDrag;
 use selectable_text::sel;
 use state::{AppState, CronField, CronMode, FeedReadFilter, LifecycleOp, Pane};
 use text_input::{register_keybindings, TextInput};
@@ -246,6 +249,15 @@ struct Warren {
 
     // Shared editor for the approval draft currently being edited.
     draft_editor: Entity<TextInput>,
+
+    // Scroll handles for the two scrollable regions (sidebar workspace list,
+    // main pane), tracked so `scrollbar::v_scrollbar` can draw a thumb for
+    // each. See `scrollbar.rs`.
+    sidebar_scroll: ScrollHandle,
+    main_scroll: ScrollHandle,
+    /// Set while the user is dragging a scrollbar thumb; driven by the root
+    /// mouse-move/mouse-up handlers below, mirroring `sidebar_resizing`.
+    scroll_drag: Option<ScrollDrag>,
 }
 
 impl Warren {
@@ -330,6 +342,9 @@ impl Warren {
             mcp_command: mk(cx, "launch command (e.g. whatsapp-mcp)"),
             mcp_tools: mk(cx, "gated tools, comma-sep (e.g. send_message)"),
             draft_editor: mk_multi(cx, "edit the outgoing message…", 4, 16),
+            sidebar_scroll: ScrollHandle::new(),
+            main_scroll: ScrollHandle::new(),
+            scroll_drag: None,
         }
     }
 }
@@ -337,6 +352,7 @@ impl Warren {
 impl Render for Warren {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let resizing = self.state.sidebar_resizing;
+        let scroll_dragging = self.scroll_drag.is_some();
         div()
             .flex()
             .flex_col()
@@ -355,6 +371,21 @@ impl Render for Warren {
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
                         this.state.end_sidebar_resize();
+                        cx.notify();
+                    }),
+                )
+            })
+            .when(scroll_dragging, |d| {
+                d.on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                    if let Some(drag) = &this.scroll_drag {
+                        drag.drag_to(ev.position.y);
+                        cx.notify();
+                    }
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.scroll_drag = None;
                         cx.notify();
                     }),
                 )
