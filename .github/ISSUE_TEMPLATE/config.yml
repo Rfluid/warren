@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Usage question / how-do-I
+    url: https://github.com/Rfluid/warren#readme
+    about: For "how do I install / register a workspace / approve from the queue?" start with the README and docs/user-flows.md; they cover the CLI surface, the approval-gate model, and WARREN_HOME layout.
+  - name: Agent / framework contract
+    url: https://github.com/Rfluid/warren/blob/main/AGENTS.md
+    about: If you're extending Warren and the task lifecycle, audit trail, or memory discipline is unclear, start a discussion rather than filing a bug.
+  - name: Security disclosure
+    url: https://github.com/Rfluid/warren/security/advisories/new
+    about: Please do not file security-sensitive reports as public issues. Use a private security advisory instead.

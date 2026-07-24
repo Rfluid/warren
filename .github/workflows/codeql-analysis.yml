@@ -1,0 +1,54 @@
+name: CodeQL Analysis
+
+on:
+    push:
+        branches: [main]
+    pull_request:
+        branches: [main, develop]
+    schedule:
+        - cron: "0 6 * * 1"
+
+jobs:
+    analyze:
+        name: CodeQL SAST Scan
+        runs-on: ubuntu-latest
+        # Disabled: code scanning upload requires GitHub Advanced Security,
+        # unavailable on this private repo. Flip to `true` (or remove) once
+        # GHAS is purchased or the repo is made public.
+        if: false
+
+        permissions:
+            actions: read
+            contents: read
+            security-events: write
+
+        strategy:
+            fail-fast: false
+            matrix:
+                language: ["rust"]
+
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v6
+
+            - name: Install Rust toolchain
+              uses: dtolnay/rust-toolchain@1.94.0
+
+            - name: Initialize CodeQL
+              uses: github/codeql-action/init@v4
+              with:
+                  languages: ${{ matrix.language }}
+
+            # warren-ui (GPUI) links libxcb / libxkbcommon / libxkbcommon-x11
+            # on Linux; the runner ships only the runtime .so.N, so install the
+            # -dev packages the linker needs to build the full workspace.
+            - name: Install GPUI system dependencies
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+
+            - name: Build project
+              run: cargo build --workspace --locked
+
+            - name: Perform CodeQL Analysis
+              uses: github/codeql-action/analyze@v4

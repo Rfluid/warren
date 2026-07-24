@@ -1,0 +1,50 @@
+# Warren — Cargo workspace root.
+# Local-first agent orchestrator with human-in-the-loop approval gates.
+# See docs/engineering/architecture.md for the component map.
+[workspace]
+resolver = "2"
+members = [
+    "crates/warren-types",   # shared domain types (Workspace, ApprovalRequest, Task, Schedule, ...)
+    "crates/warren-core",    # orchestration engine: registry, store, scheduler, approval queue, actuators, agent runner, docker supervisor, git sync, engine API
+    "crates/warren-cli",     # `warren` binary — drives the core
+    "crates/warren-mcp",     # `warren-mcp` binary — MCP server exposing the workspace's safe ops to the agent
+    "crates/warren-ui",      # GPUI desktop app (reads/writes core via local API)
+]
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+authors = ["@rfluid <ruy.vieiraneto@gmail.com>"]
+repository = ""
+
+[workspace.dependencies]
+# Common deps pinned once, inherited by member crates via `dep.workspace = true`.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+clap = { version = "4", features = ["derive"] }
+anyhow = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+# GPUI (Zed's GPU UI framework) ships to crates.io as the `gpui` crate. Pin the
+# published 0.2.x — a self-contained crate (no Zed monorepo clone, no transitive
+# git patches). Behind warren-ui's default `desktop` feature; the text dashboard
+# builds with `--no-default-features`. Needs edition-2024 rustc (>= 1.85).
+gpui = "0.2.2"
+# CommonMark parser for the desktop UI's markdown rendering (brief bodies, etc.).
+# Pure-Rust, no_std-friendly, no system deps. Behind warren-ui's `desktop` feature
+# since only the GPUI render path consumes it.
+pulldown-cmark = { version = "0.12", default-features = false }
+# Mermaid renderer for the desktop markdown preview. This is `merman`, the same
+# headless 1:1 Mermaid re-implementation Zed renders with (zed-industries/merman,
+# MIT/Apache) — so Warren's diagrams match Zed's, including the proper state /
+# flowchart layout the older `mermaid-rs` renderer got wrong. Zed's *wrapper*
+# crate is GPL, so Warren keeps its own thin adapter (see warren-ui markdown.rs)
+# over the permissive `merman` crate. Pinned to the patched tag Zed ships.
+merman = { git = "https://github.com/zed-industries/merman", tag = "v0.6.2-with-patches", default-features = false, features = ["render"] }
+# Semver parsing for the "newer release available?" check in the desktop UI.
+semver = { version = "1", features = ["serde"] }
+# Blocking HTTP client for the once-per-launch GitHub releases check. Tiny, no
+# tokio; the fetch runs on GPUI's background executor. Behind warren-ui's `desktop` feature.
+ureq = { version = "3", features = ["json"] }

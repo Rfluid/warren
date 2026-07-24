@@ -1,0 +1,28 @@
+# Rust
+/target
+**/*.rs.bk
+# Cargo.lock IS committed: this workspace ships binaries (warren-ui, warren CLI),
+# and CI builds with --locked, which requires the lockfile to be present.
+
+# Dev/demo sandbox created by justfile recipes
+/.dev/
+
+# Local runtime logs
+/logs/
+
+# cargo-packager output (desktop installers; built in CI / `just package`)
+dist-bundles/
+
+# Local ephemeral state (the SQLite index/queue — NOT the durable git store)
+*.db
+*.db-wal
+*.db-shm
+/.warren/
+
+# Secrets / credentials — never commit
+*.secret
+.env
+credentials/
+
+# OS
+.DS_Store

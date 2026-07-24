@@ -1,0 +1,123 @@
+name: Quality & Security (Rust)
+
+on:
+    push:
+        branches: [main]
+    pull_request:
+        branches: [main, develop]
+
+permissions:
+    contents: read
+
+concurrency:
+    group: quality-security-${{ github.ref }}
+    cancel-in-progress: true
+
+jobs:
+    lint-and-test:
+        name: Code Quality – Format, Clippy & Tests
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v6
+
+            - name: Install Rust toolchain
+              uses: dtolnay/rust-toolchain@1.94.0
+              with:
+                  components: rustfmt, clippy
+
+            - name: Cache cargo artifacts
+              uses: Swatinem/rust-cache@v2
+
+            # warren-ui links GPUI, which on x86_64-linux now resolves against
+            # libxcb / libxkbcommon / libxkbcommon-x11 at link time. The
+            # ubuntu-latest runner ships the runtime .so.N but not the -dev
+            # symlinks the linker needs, so install them explicitly. Add
+            # further GPUI deps (GTK / fontconfig -dev) here if a future bump
+            # starts requiring them via pkg-config.
+            - name: Install GPUI system dependencies
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+
+            - name: Check formatting
+              run: cargo fmt --all --check
+
+            - name: Run clippy
+              run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+            # Enforce the read-only-selectable-text pattern (UI): copyable text
+            # funnels through app::selectable_text, never a bespoke StyledText.
+            # See docs/engineering/ui-selectable-text.md.
+            - name: Check selectable-text pattern
+              run: ./scripts/check-selectable-text.sh
+
+            - name: Run tests
+              run: cargo test --workspace --locked
+
+    platform-validation:
+        name: Platform Validation (${{ matrix.label }})
+        runs-on: ${{ matrix.runner }}
+        needs: lint-and-test
+
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - label: linux
+                      runner: ubuntu-latest
+                    - label: macos
+                      runner: macos-15
+                    - label: windows
+                      runner: windows-latest
+
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v6
+
+            - name: Install Rust toolchain
+              uses: dtolnay/rust-toolchain@1.94.0
+
+            - name: Cache cargo artifacts
+              uses: Swatinem/rust-cache@v2
+
+            # warren-ui (GPUI) links libxcb / libxkbcommon / libxkbcommon-x11
+            # on Linux; install the -dev packages the runner lacks. macOS and
+            # Windows link their native windowing stacks and need nothing here.
+            - name: Install GPUI system dependencies (Linux)
+              if: runner.os == 'Linux'
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+
+            - name: Run tests
+              run: cargo test --workspace --locked
+
+            - name: Build release binaries
+              run: cargo build --workspace --release --locked
+
+    security:
+        name: Dependency Security Scan (cargo-audit)
+        runs-on: ubuntu-latest
+        needs: platform-validation
+
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v6
+
+            - name: Install Rust toolchain
+              uses: dtolnay/rust-toolchain@1.94.0
+
+            - name: Cache cargo artifacts
+              uses: Swatinem/rust-cache@v2
+
+            - name: Install cargo-audit
+              run: cargo install cargo-audit --locked
+
+            - name: Run cargo-audit
+              # RUSTSEC-2026-0194 / -0195 (quick-xml DoS, transitive via gpui's
+              # xcb and wayland-scanner deps): both pulled-in crates are already
+              # pinned to their latest published release with no upstream fix.
+              # Ignored until gpui bumps.
+              run: cargo audit --ignore RUSTSEC-2026-0194 --ignore RUSTSEC-2026-0195
