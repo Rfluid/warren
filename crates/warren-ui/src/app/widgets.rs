@@ -57,8 +57,13 @@ pub(super) fn icon_button(
 
 /// A borderless icon button — just the glyph, with a subtle hover tint. Used
 /// for the task expand/collapse chevron beside the id.
+///
+/// The hover refinement covers *both* the box tint and the glyph brightening in
+/// one closure: GPUI's `hover` is a single slot, and calling it twice on the same
+/// div trips a debug assert (and silently drops the first style in release).
 pub(super) fn icon_plain(id: impl Into<ElementId>, icon: &'static str, fg: u32) -> Stateful<Div> {
-    icon_box(id, icon, fg, 20.).hover(|s| s.text_color(rgb(theme::TEXT)))
+    icon_box(id, icon, fg, 20.)
+        .hover(|s| s.bg(rgb(theme::PANEL_HOVER)).text_color(rgb(theme::TEXT)))
 }
 
 /// A continuously-spinning loading glyph, sized to match an inline label. Used

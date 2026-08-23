@@ -166,7 +166,6 @@ impl Warren {
                                     },
                                     theme::ACCENT,
                                 )
-                                .hover(|s| s.bg(rgb(theme::PANEL_HOVER)))
                                 .on_click(cx.listener(
                                     |this, _, _, cx| {
                                         this.state.workspace_form_open =
