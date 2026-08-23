@@ -119,6 +119,7 @@ impl Warren {
                         expanded,
                         DETAIL_LIMIT,
                         self.state.raw_markdown_diagrams.clone(),
+                        self.main_scroll.clone(),
                         cx,
                     )
                 });
@@ -340,9 +341,9 @@ impl Warren {
                  you get a full interactive session (the .agent/ contract loads from cwd).",
             ))
             .child(faint("workspace folder"))
-            .child(sel_muted("ws-launch-path", path.clone()))
+            .child(sel_muted_ident("ws-launch-path", path.clone()))
             .child(faint("launch command (no -p flag = interactive)"))
-            .child(sel_muted("ws-launch-cmd", command.clone()))
+            .child(sel_muted_ident("ws-launch-cmd", command.clone()))
             .child(
                 div()
                     .flex()

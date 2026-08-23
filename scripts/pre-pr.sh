@@ -59,7 +59,7 @@ HINTS[test]="fix the failing tests; run: cargo test --workspace --locked"
 HINTS[cargo_audit]="upgrade the vulnerable dependency or ignore an accepted advisory explicitly"
 HINTS[gitleaks]="remove the secret from history; see: git-filter-repo or BFG"
 HINTS[build_release]="fix compilation errors above; run: cargo build --workspace --release --locked"
-HINTS[selectable_text]="render copyable read-only text via app::selectable_text (sel/sel_muted/sel_faint); see docs/engineering/ui-selectable-text.md"
+HINTS[selectable_text]="render copyable read-only text via app::selectable_text (sel/sel_ident/sel_styled/sel_linked, or the sel_muted/sel_faint wrappers) — never a raw StyledText or a direct SelectableText::new; see docs/engineering/ui-selectable-text.md"
 
 launch() {
     local name="$1"; shift

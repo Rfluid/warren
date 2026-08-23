@@ -148,6 +148,7 @@ impl Warren {
                         expanded,
                         PROMPT_LIMIT,
                         self.state.raw_markdown_diagrams.clone(),
+                        self.main_scroll.clone(),
                         cx,
                     ))
                     .child(buttons)

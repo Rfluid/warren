@@ -160,6 +160,7 @@ impl Warren {
                             expanded,
                             BODY_LIMIT,
                             self.state.raw_markdown_diagrams.clone(),
+                            self.main_scroll.clone(),
                             cx,
                         ))
                         .child(actions)

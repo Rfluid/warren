@@ -259,11 +259,24 @@ pub(super) fn sel_muted(id: impl Into<ElementId>, text: impl Into<SharedString>)
         .child(sel(id, text))
 }
 
+/// The faint variant is where ids, paths and `id · kind · command` metadata
+/// lines live, so it uses identifier word rules: a double-click grabs the whole
+/// token (`sched-4f2a`, `~/src/warren`, `claude --print`) instead of one
+/// fragment between separators.
 pub(super) fn sel_faint(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Div {
     div()
         .text_xs()
         .text_color(rgb(theme::FAINT))
-        .child(sel(id, text))
+        .child(sel_ident(id, text))
+}
+
+/// [`sel_muted`] with identifier word rules — for a path or a shell command
+/// rendered at body size.
+pub(super) fn sel_muted_ident(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Div {
+    div()
+        .text_sm()
+        .text_color(rgb(theme::MUTED))
+        .child(sel_ident(id, text))
 }
 
 /// Case-insensitive substring filter: does any of `fields` contain `query`?
@@ -444,6 +457,10 @@ pub(super) fn card() -> Div {
         .border_color(rgb(theme::BORDER))
 }
 
+// One over clippy's threshold since the autoscroll handle joined; every argument
+// is a distinct render input and bundling them into a struct would only move the
+// same list to the three call sites.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn markdown_view(
     seed: usize,
     source: &str,
@@ -451,8 +468,12 @@ pub(super) fn markdown_view(
     expanded: bool,
     collapse_limit: usize,
     diagram_keys: std::collections::HashSet<String>,
+    // The pane this body scrolls in, so a selection drag that reaches the edge
+    // keeps going instead of stopping at the fold. See `AutoscrollScope`.
+    scroll: ScrollHandle,
     cx: &mut Context<Warren>,
 ) -> Div {
+    let _autoscroll = AutoscrollScope::new(scroll);
     let body = if raw {
         vec![markdown::render_source(seed, source)]
     } else {

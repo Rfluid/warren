@@ -63,7 +63,7 @@ impl Warren {
 
     // ---- Status bar -----------------------------------------------------
 
-    pub(super) fn render_status_bar(&self) -> impl IntoElement {
+    pub(super) fn render_status_bar(&self, cx: &App) -> impl IntoElement {
         let color = if self.state.status_is_error {
             theme::DANGER
         } else {
@@ -80,6 +80,14 @@ impl Warren {
             .border_color(rgb(theme::BORDER))
             .text_xs()
             .text_color(rgb(color))
-            .child(sel("status-bar", format::truncate(&self.state.status, 200)))
+            // A fresh notice from the selection layer (e.g. "Copied link: …")
+            // takes the line for a few seconds, then the engine status returns.
+            .child(sel(
+                "status-bar",
+                match selectable_text::notice(cx) {
+                    Some(notice) => format::truncate(&notice, 200),
+                    None => format::truncate(&self.state.status, 200),
+                },
+            ))
     }
 }

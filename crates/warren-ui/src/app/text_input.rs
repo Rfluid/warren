@@ -3,8 +3,13 @@
 //! Adapted from GPUI's `input.rs` example (the framework ships no text field):
 //! a focusable entity implementing [`EntityInputHandler`] so the platform/IME
 //! drives character insertion, plus custom [`Element`]s that shape the text and
-//! paint cursor + selection. Char boundaries replace grapheme segmentation so we
-//! pull in no extra crate.
+//! paint cursor + selection.
+//!
+//! Boundary math (grapheme steps, word motion, line spans) comes from
+//! [`gpui_selectable_text::core`], so this field and the read-only
+//! [`SelectableText`](super::selectable_text) element agree on where a word
+//! ends. That is also where the grapheme-cluster handling lives: stepping by
+//! `char` used to split multi-codepoint emoji and combining marks.
 //!
 //! Two modes share one editing model (selection, word motion, clipboard):
 //!   * **single-line** ([`TextInput::new`]) — one [`TextElement`], horizontal
@@ -31,28 +36,13 @@ use gpui::{
     WrappedLine,
 };
 
+use gpui_selectable_text::core::{boundary, CharClassifier};
+
 use super::theme;
 
-/// Character class used for word-wise motion, mirroring Zed's `CharKind`.
-#[derive(Copy, Clone, Eq, PartialEq)]
-enum CharKind {
-    Whitespace,
-    Punctuation,
-    Word,
-}
-
-/// Classify a char the way Zed's `CharClassifier::kind` does for a plain buffer
-/// (no language scope): alphanumeric or `_` is a word char, Unicode whitespace
-/// is whitespace, everything else is punctuation.
-fn char_kind(c: char) -> CharKind {
-    if c.is_alphanumeric() || c == '_' {
-        CharKind::Word
-    } else if c.is_whitespace() {
-        CharKind::Whitespace
-    } else {
-        CharKind::Punctuation
-    }
-}
+/// Word rules for the editable fields: plain prose, matching Zed's default
+/// buffer classifier.
+const CLASSIFIER: CharClassifier = CharClassifier::PROSE;
 
 actions!(
     warren_input,

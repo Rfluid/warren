@@ -41,7 +41,7 @@ use gpui::{
 
 use crate::updater::{self, UpdateInfo};
 use scrollbar::ScrollDrag;
-use selectable_text::sel;
+use selectable_text::{sel, sel_ident, AutoscrollScope};
 use state::{AppState, CronField, CronMode, FeedReadFilter, LifecycleOp, Pane};
 use text_input::{register_keybindings, TextInput};
 use warren_types::{
@@ -156,6 +156,9 @@ pub fn run() -> anyhow::Result<()> {
 
     Application::new().with_assets(Assets).run(|cx: &mut App| {
         register_keybindings(cx);
+        // Selection theme + the focus-free Ctrl+C / Ctrl+A / Escape bridge for
+        // read-only text (see app/selectable_text.rs).
+        selectable_text::install(cx);
         cx.bind_keys([KeyBinding::new("ctrl-q", Quit, None)]);
         cx.on_action(|_: &Quit, cx: &mut App| cx.quit());
         cx.activate(true);
@@ -399,6 +402,6 @@ impl Render for Warren {
                     .child(self.render_sidebar(cx))
                     .child(self.render_main(cx)),
             )
-            .child(self.render_status_bar())
+            .child(self.render_status_bar(cx))
     }
 }

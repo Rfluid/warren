@@ -303,12 +303,19 @@ impl TextInput {
         }
     }
 
-    pub(super) fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn copy(&mut self, _: &Copy, window: &mut Window, cx: &mut Context<Self>) {
         if !self.selected_range.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.content[self.selected_range.clone()].to_string(),
             ));
+            return;
         }
+        // This field is focused but has nothing selected, so its `ctrl-c`
+        // binding wins the keymap even though the user's live selection is in a
+        // read-only run elsewhere. Hand the key over rather than swallowing it:
+        // the keystroke observer in `gpui_selectable_text::keyboard` never sees
+        // a key that an action already claimed.
+        gpui_selectable_text::copy_active_selection(window, cx);
     }
 
     pub(super) fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
@@ -367,15 +374,8 @@ impl TextInput {
 
     /// Byte range `[start, end]` of the logical line containing `offset`.
     fn line_bounds(&self, offset: usize) -> (usize, usize) {
-        let start = self.content[..offset]
-            .rfind('\n')
-            .map(|i| i + 1)
-            .unwrap_or(0);
-        let end = self.content[offset..]
-            .find('\n')
-            .map(|i| offset + i)
-            .unwrap_or(self.content.len());
-        (start, end)
+        let line = boundary::line_at(&self.content, offset);
+        (line.start, line.end)
     }
 
     /// Pixel position (relative to the text origin, pre-scroll) of `offset`,
@@ -456,79 +456,27 @@ impl TextInput {
         cx.notify()
     }
 
-    // ---- char-boundary navigation (no grapheme crate) -------------------
+    // ---- boundary navigation (shared with the read-only element) --------
+    //
+    // All four delegate to `gpui_selectable_text::core::boundary`, so word
+    // motion here and double-click-to-select-a-word there can never drift
+    // apart. The grapheme (not char) stepping is what keeps a multi-codepoint
+    // emoji or a combining-mark sequence from being split in half.
 
     fn previous_boundary(&self, offset: usize) -> usize {
-        self.content[..offset]
-            .chars()
-            .next_back()
-            .map(|c| offset - c.len_utf8())
-            .unwrap_or(0)
+        boundary::previous_grapheme(&self.content, offset)
     }
 
     fn next_boundary(&self, offset: usize) -> usize {
-        self.content[offset..]
-            .chars()
-            .next()
-            .map(|c| offset + c.len_utf8())
-            .unwrap_or_else(|| self.content.len())
+        boundary::next_grapheme(&self.content, offset)
     }
 
-    // ---- word-wise navigation (ported from Zed's editor::movement) ------
-    //
-    // Single-line port of `previous_word_start` / `next_word_end`: scan over
-    // adjacent (left, right) char pairs and stop at a kind transition that
-    // isn't into whitespace. The first-iteration punctuation skip mirrors
-    // VSCode/Zed so `hello.|` jumps to `|hello.` rather than `hello|.`.
-
     fn previous_word_boundary(&self, from: usize) -> usize {
-        let mut offset = from;
-        let mut right: Option<char> = None;
-        let mut is_first = true;
-        for left in self.content[..offset].chars().rev() {
-            if let Some(right) = right {
-                let boundary = if is_first
-                    && char_kind(right) == CharKind::Punctuation
-                    && char_kind(left) != CharKind::Punctuation
-                {
-                    false
-                } else {
-                    char_kind(left) != char_kind(right) && char_kind(right) != CharKind::Whitespace
-                };
-                is_first = false;
-                if boundary {
-                    break;
-                }
-            }
-            offset -= left.len_utf8();
-            right = Some(left);
-        }
-        offset
+        boundary::previous_word_boundary(&self.content, from, &CLASSIFIER)
     }
 
     fn next_word_boundary(&self, from: usize) -> usize {
-        let mut offset = from;
-        let mut left: Option<char> = None;
-        let mut is_first = true;
-        for right in self.content[offset..].chars() {
-            if let Some(left) = left {
-                let boundary = if is_first
-                    && char_kind(left) == CharKind::Punctuation
-                    && char_kind(right) != CharKind::Punctuation
-                {
-                    false
-                } else {
-                    char_kind(left) != char_kind(right) && char_kind(left) != CharKind::Whitespace
-                };
-                is_first = false;
-                if boundary {
-                    break;
-                }
-            }
-            offset += right.len_utf8();
-            left = Some(right);
-        }
-        offset
+        boundary::next_word_boundary(&self.content, from, &CLASSIFIER)
     }
 
     // ---- utf16 conversions (for the platform input handler) -------------
