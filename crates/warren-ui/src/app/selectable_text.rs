@@ -1,7 +1,8 @@
 //! Warren's adapter over the [`gpui_selectable_text`] crate.
 //!
-//! The element itself lives in `crates/gpui-selectable-text` — a standalone,
-//! host-agnostic crate. This module is the thin Warren-flavored layer on top:
+//! The element itself is the published, host-agnostic `gpui-selectable-text`
+//! crate, pinned at the workspace root. It depends only on `gpui`. This module
+//! is the thin Warren-flavored layer on top:
 //! it installs the theme and keyboard bridge, picks Warren's copy policy and
 //! word rules, wires right-click into the status bar, and exposes the [`sel`]
 //! family so every call site stays a one-word change from a bare `.child("…")`.

@@ -24,7 +24,10 @@ cd "$REPO_ROOT"
 
 UI_SRC="crates/warren-ui/src"
 ADAPTER="$UI_SRC/app/selectable_text.rs"
-CRATE="crates/gpui-selectable-text"
+# Crate *name*, not a path: the element is consumed from crates.io through the
+# workspace dependency. There is nothing in-tree left to check for, and this
+# guard is about the funnel inside warren-ui anyway.
+CRATE="gpui-selectable-text"
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; RESET='\033[0m'
 
@@ -33,12 +36,6 @@ fail=0
 if [[ ! -f "$ADAPTER" ]]; then
     echo -e "${RED}✗ selectable-text guard: $ADAPTER is missing.${RESET}"
     echo "  The Warren adapter over gpui-selectable-text must exist."
-    exit 1
-fi
-
-if [[ ! -d "$CRATE/src" ]]; then
-    echo -e "${RED}✗ selectable-text guard: $CRATE is missing.${RESET}"
-    echo "  The selectable-text element lives in its own crate."
     exit 1
 fi
 

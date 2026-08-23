@@ -36,10 +36,9 @@ serde = { workspace = true, optional = true }
 # crate still builds a text fallback where a GPU/display stack is unavailable
 # (`--no-default-features`). See docs/engineering/architecture.md (UI = thin client over core).
 gpui = { workspace = true, optional = true }
-# Read-only selectable text (crates/gpui-selectable-text): the element behind
-# `app::selectable_text`. Host-agnostic and extraction-ready — warren-ui only
-# supplies the theme, copy policy and right-click routing. Optional + tied to
-# `desktop` since it depends on gpui.
+# Read-only selectable text: the published crate behind `app::selectable_text`.
+# warren-ui only supplies the theme, copy policy and right-click routing.
+# Optional + tied to `desktop` since it depends on gpui.
 gpui-selectable-text = { workspace = true, optional = true }
 # CommonMark parser for rendering markdown brief bodies in the Feed pane (see
 # src/app/markdown.rs). Optional, tied to the `desktop` feature — only the GPUI

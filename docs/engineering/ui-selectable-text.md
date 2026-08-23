@@ -1,15 +1,12 @@
 ---
 title: "Warren — read-only selectable text (GPUI)"
 status: current
-version: 0.4.0
+version: 0.5.0
 last_updated: 2026-08-23
 last_verified: 2026-08-23
 source_refs:
-  - path: crates/gpui-selectable-text/src/lib.rs
-  - path: crates/gpui-selectable-text/src/motion.rs
-  - path: crates/gpui-selectable-text/src/element.rs
-  - path: crates/gpui-selectable-text/src/core/mod.rs
-  - path: crates/gpui-selectable-text/src/keyboard.rs
+  - path: Cargo.toml
+  - path: Cargo.lock
   - path: crates/warren-ui/src/app/selectable_text.rs
   - path: crates/warren-ui/src/app/text_input.rs
   - path: scripts/check-selectable-text.sh
@@ -19,11 +16,12 @@ tags: [docs, ui, gpui, text]
 
 # Read-only selectable text
 
-> **Status: implemented.** The element now lives in its own crate,
-> [`crates/gpui-selectable-text`](../../crates/gpui-selectable-text); warren-ui
-> consumes it through the thin adapter at
-> `crates/warren-ui/src/app/selectable_text.rs`. The funnel rule is grep-enforced
-> by `scripts/check-selectable-text.sh` (CI + `pre-pr.sh`).
+> **Status: implemented, extracted, and published.** Warren consumes
+> `gpui-selectable-text` from crates.io through the dependency declared once in
+> the workspace root `Cargo.toml`; no sibling checkout is required. warren-ui
+> reaches it only through the thin adapter at
+> `crates/warren-ui/src/app/selectable_text.rs`. The funnel rule is
+> grep-enforced by `scripts/check-selectable-text.sh` (CI + `pre-pr.sh`).
 >
 > Gap analysis that drove this: [`ui-text-selection-gaps.md`](ui-text-selection-gaps.md).
 
@@ -48,7 +46,7 @@ same, built only on the primitives crates.io GPUI 0.2.2 ships.
 ## Architecture
 
 ```text
-crates/gpui-selectable-text/          host-agnostic, extraction-ready
+gpui-selectable-text 0.1.0 (crates.io) host-agnostic; depends only on gpui
   core/       GPUI-free &str math — grapheme + word boundaries, Granularity,
               the Selection anchor/head model. 37 unit tests, no window needed.
   motion.rs   SelectionMotion (the shift+arrow targets) and scroll-to-reveal.
@@ -67,6 +65,20 @@ crates/warren-ui/src/app/selectable_text.rs    Warren's adapter
   AutoscrollScope                               drag-autoscroll for a pane
   Notice                                        right-click feedback → status bar
 ```
+
+The split is the point: **nothing above the adapter line knows Warren exists.**
+The crate depends on `gpui` and `unicode-segmentation`, nothing else, which is
+what made the extraction a move rather than a rewrite. Everything
+Warren-specific — the accent tint, `CopyPolicy::CommandOnly`, identifier word
+rules, right-click-to-status-bar, the pane autoscroll scope — is supplied by the
+adapter at construction time.
+
+### Working across the two repos
+
+Changes that alter the element's behavior belong in the crate's own PR (its CI
+runs fmt / clippy / tests / packaging on Linux, macOS and Windows). Publish a
+compatible crate release before updating Warren's workspace dependency, then
+run Warren's `pre-pr.sh` to verify the integration.
 
 `TextInput` was refactored onto `gpui_selectable_text::core::boundary`, so word
 motion in an editable field and double-click-to-select-a-word in a read-only run
@@ -309,6 +321,8 @@ through, which is what browsers do inside a clickable card.
 
 - [`ui-text-selection-gaps.md`](ui-text-selection-gaps.md) — the full affordance
   inventory, with what is still open and at what priority.
+- [`gpui-selectable-text`](https://github.com/Rfluid/gpui-selectable-text) — the
+  crate source, public surface, known limits, and contributor guidance.
 - `crates/warren-ui/src/app/text_input.rs` — the editable counterpart, now
   sharing the same boundary core.
 - Zed: `crates/markdown/src/markdown.rs`, `crates/gpui/src/elements/text.rs`,

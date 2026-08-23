@@ -1,14 +1,12 @@
 ---
 title: "Text selection affordances — inventory and gap analysis"
 status: current
-version: 0.4.0
+version: 0.5.0
 last_updated: 2026-08-23
 last_verified: 2026-08-23
 source_refs:
-  - path: crates/gpui-selectable-text/src/element.rs
-  - path: crates/gpui-selectable-text/src/core/mod.rs
-  - path: crates/gpui-selectable-text/src/motion.rs
-  - path: crates/gpui-selectable-text/src/keyboard.rs
+  - path: Cargo.toml
+  - path: Cargo.lock
   - path: crates/warren-ui/src/app/selectable_text.rs
   - path: crates/warren-ui/src/app/text_input.rs
   - path: crates/warren-ui/src/app/text_input/edit.rs
@@ -24,16 +22,19 @@ This document inventories what a user expects from selectable text (from
 browsers, from native OS text views, from editors), maps each affordance to what
 Warren does, and records feasibility against crates.io **GPUI 0.2.2**.
 
-**Phase 2 landed.** The element was extracted into
-[`crates/gpui-selectable-text`](../../crates/gpui-selectable-text) and the P0/P1
-rows below were implemented; the `Today` column reflects the current code, and
-the *What is left* section at the bottom records what is not. The design write-up is
+**Phase 2 landed, and phase 3 with it.** The element was pulled out of
+`app.rs` into its own crate, the P0/P1 rows below were implemented, and the
+crate has since been extracted again — out of the Warren workspace entirely,
+into its own repository. The `Today` column reflects the current code, and the
+*What is left* section at the bottom records what is not. The design write-up is
 [`ui-selectable-text.md`](ui-selectable-text.md).
 
 ## Baseline: what exists now
 
-The element lives in `crates/gpui-selectable-text` (host-agnostic, extraction
-ready); `crates/warren-ui/src/app/selectable_text.rs` is the Warren adapter that
+The element lives in its own repository and is consumed from crates.io through
+the `gpui-selectable-text` workspace dependency. It depends only on `gpui` and
+`unicode-segmentation` — no Warren types reach it.
+`crates/warren-ui/src/app/selectable_text.rs` is the Warren adapter that
 picks the theme, copy policy, word rules and right-click routing, and exposes the
 `sel` / `sel_ident` / `sel_styled` / `sel_linked` helpers. ~48 call sites across
 12 UI modules, unchanged by the extraction.
@@ -236,7 +237,7 @@ recoloring), **E7** (accessibility tree), **D3** (`text/html` clipboard flavor),
 ## Crate shape as built
 
 ```text
-crates/gpui-selectable-text/
+gpui-selectable-text 0.1.0      published crate — source in its own repository
   core/          no GPUI: CharClassifier/CharKind, grapheme + word + line
                  boundaries, Granularity, the {anchor, head} Selection algebra.
                  37 unit tests, no window.
@@ -259,6 +260,17 @@ Deviations from the phase-1 sketch, all forced by GPUI:
 - The keyboard bridge is a keystroke *observer*, not the "global-action bridge"
   the sketch assumed; a context-free keybinding would have shadowed the host's
   text-field `Ctrl+C` non-deterministically.
+
+The crate also carries `README.md` (the public surface and the known limits,
+written for someone who has never seen Warren) and `CONTRIBUTING.md` (which
+records the four decisions that read as bugs and are not, so a future
+contributor does not "fix" one). Its own CI runs fmt / clippy / tests /
+`cargo publish --dry-run` on Linux, macOS and Windows, plus cargo-audit, CodeQL,
+SBOM and gitleaks.
+
+The rows below are still tracked here rather than in the crate's issue tracker:
+this inventory is what justified the design, and Warren is the only consumer so
+far. Move it once that stops being true.
 
 ## Related
 
