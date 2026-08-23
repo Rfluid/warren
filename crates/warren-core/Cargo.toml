@@ -27,7 +27,7 @@ uuid = { version = "1", features = ["v4"] }
 # `./.warren`. See `Registry::default_home`.
 dirs = "5"
 # 5-field cron expression parsing and scheduling.
-cron = "0.12"
+cron = "0.17"
 # DateTime conversions for cron evaluation (timestamp ↔ DateTime<Utc>).
 chrono = "0.4"
 
