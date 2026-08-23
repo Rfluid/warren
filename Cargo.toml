@@ -40,7 +40,7 @@ gpui-selectable-text = { path = "crates/gpui-selectable-text" }
 # CommonMark parser for the desktop UI's markdown rendering (brief bodies, etc.).
 # Pure-Rust, no_std-friendly, no system deps. Behind warren-ui's `desktop` feature
 # since only the GPUI render path consumes it.
-pulldown-cmark = { version = "0.12", default-features = false }
+pulldown-cmark = { version = "0.13", default-features = false }
 # Mermaid renderer for the desktop markdown preview. This is `merman`, the same
 # headless 1:1 Mermaid re-implementation Zed renders with (zed-industries/merman,
 # MIT/Apache) — so Warren's diagrams match Zed's, including the proper state /
