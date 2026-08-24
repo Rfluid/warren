@@ -30,13 +30,27 @@ impl Warren {
                             .child(sel(("brief-title", ix), b.title.clone()))
                             .into_any_element(),
                     );
-                    for (ti, tag) in b.tags.iter().enumerate() {
-                        head.push(
+                    let tags: Vec<AnyElement> = b
+                        .tags
+                        .iter()
+                        .enumerate()
+                        .map(|(ti, tag)| {
                             sel_chip(("brief-tag", ix * 100 + ti), tag.clone(), theme::ACCENT)
-                                .into_any_element(),
-                        );
-                    }
-                    head.push(div().flex_1().into_any_element());
+                                .into_any_element()
+                        })
+                        .collect();
+                    head.push(
+                        div()
+                            .id(("brief-tags", ix))
+                            .flex()
+                            .flex_row()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_2()
+                            .overflow_x_scroll()
+                            .children(tags)
+                            .into_any_element(),
+                    );
                     head.push(faint(format::ago(b.created_at)).into_any_element());
                     head.push(sel_faint(("brief-id", ix), b.id.clone()).into_any_element());
 
